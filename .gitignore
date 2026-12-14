@@ -1,0 +1,11 @@
+# data and outputs
+*.h5
+results/
+streaks_out/
+logs/
+_to_delete/
+# python / notebooks / OS
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store

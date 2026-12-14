@@ -1,0 +1,168 @@
+# virus_streaks — satellite and meteor streak detector for VIRUS shot H5 files
+
+Built for the new VIRUS reduction (3-dither HETDEX-style shots and single
+exposures taken in parallel with HPF/LRS2). Written from scratch: it does not
+use hetdex_api, the satellite/meteor flags or masks, earlier track lists or
+earlier catalogs.
+
+## How it works
+
+Everything happens **per exposure (dither)**, on the **fibres themselves**
+(no interpolation onto an image grid: one dither fills only a third of each
+IFU, so an interpolated image is mostly invented).
+
+1. **Read** (`io.py`). Each fibre's calibrated spectrum is averaged over
+   3550–5450 Å (pixels with `calfibe > 0`). Positions come from the
+   per-exposure RA/Dec in `Data/FiberIndex` and are projected gnomonically
+   about the shot centre. A great circle is a straight line in this
+   projection, so a straight-line fit across the whole focal plane is exact
+   for a great-circle track. Exposure start (`Shot.mjd`, Dithall timestamp),
+   exposure time and relative throughput are read per exposure.
+2. **Residual map** (`prep.py`).
+   * Shots with ≥2 exposures: each fibre minus the same sky position seen
+     in the other exposures (Gaussian-weighted neighbours within 2″, after
+     dividing by `relflux_virus`). Sky, stars and galaxies cancel, and a
+     streak, present in one dither only, remains.
+   * Single exposures: each fibre minus its amp's median.
+   * Then: per-amp robust normalisation (1.4826 × MAD), and removal of the
+     pattern that repeats in every IFU (median per fibre slot, over IFUs).
+3. **Line search** (`search.py`). A Hough-type search over angle θ
+   (0.25° steps) and offset ρ (1″ steps), for trail widths σ = 1, 2, 4 and
+   8″. For each IFU the line crosses, it computes a Gaussian matched-filter
+   S/N, after subtracting a local background measured in bands either side
+   of the strip. It then drops the highest and lowest IFU and averages the
+   rest (× √n). One star, galaxy or bad amp therefore cannot make a line,
+   while a real streak keeps its full S/N. Fibres beyond ±4σ are clipped in
+   one pass and dropped in a second, and the better of the two is kept, so
+   both bright and faint streaks are found. Significance is measured against
+   all well-covered strips **at the same angle**, because noise is
+   correlated along fibre rows and so is larger along the IFU-grid axes.
+   Up to 12 peaks above 4σ go to the fit, which decides.
+4. **Fit** (`fit.py`). For each candidate, a fit across the whole focal
+   plane: `r_i = A_k · g(d_i; σ) + c_k`, where `g` is a Gaussian trail
+   convolved with the 1.5″ fibre. `A_k` and `c_k` are an amplitude and a
+   local background for each IFU crossed (brightness can vary along the
+   track). θ, ρ and σ are fitted. Fibres beyond 4σ start excluded, except
+   positive ones on the track (so a bright streak is not clipped away); after
+   that, fibres are clipped against the model. The streak amplitude is a
+   **Huber mean of the per-IFU amplitudes**. Its S/N is then **calibrated
+   empirically**: the same estimator is applied to parallel lines across the
+   rest of the exposure, and the S/N and errors are scaled by their spread
+   (median 1.6, range 1–4.5 on the sample shots).
+5. **Accept** if calibrated S/N ≥ 7, ≥ 3 IFUs along the track detected at
+   ≥ 2.5σ, and ≥ 50% of IFUs within the detected extent detected. Accepted
+   streaks are masked, and the search repeats (up to 6 per exposure).
+6. **Extent**: first and last detected IFU along the track. `full_crossing`
+   means the streak spans the whole covered chord. A streak that ends inside
+   the field (shadow entry, end of a meteor) is resolved to one IFU (~50″).
+7. **Single-dither check** (≥2 exposures): the same line is measured in the
+   other exposures; `flag_static` is set if it is there at more than half the
+   brightness.
+8. **Spectrum** (`spectra.py`): a profile-weighted sum over on-track fibres,
+   minus the background at each fibre. That background is the other dithers
+   at the same position, or (single exposure) the off-track fibres of the
+   same IFU.
+9. **Classify** (`classify.py`), with no template: the residual from a smooth
+   continuum, measured at fixed lines. Ca II H&K, Mg I b, Ca I 4227 and Fe I
+   lines are **emission** in meteors and **absorption** in reflected
+   sunlight, and the G band, Hγ and Hβ add further absorption checks. Labels:
+   `meteor`, `satellite`, `satellite?` (bright continuum, no lines either
+   way) and `unclassified`.
+
+## Install and run on a remote machine (e.g. TACC)
+
+Needs Python ≥ 3.9 with numpy, scipy, h5py, astropy and matplotlib (pandas only
+for the validation scripts). No hetdex_api.
+
+```bash
+tar xzf virus_streaks_v0.1.tar.gz            # creates streak_detector/
+cd streak_detector
+python -m venv ~/venvs/streaks && source ~/venvs/streaks/bin/activate   # or use a conda env
+pip install -r requirements.txt
+python run_streaks.py --help
+```
+
+One node, all shots in a folder:
+
+```bash
+python run_streaks.py /path/to/release/*.h5 --outdir $SCRATCH/streaks_out --nproc 8 --plots
+```
+
+Many shots, as a Slurm array (edit the paths and the partition/account lines in
+`run_streaks.slurm` first):
+
+```bash
+ls /path/to/release/*.h5 > shots.txt
+mkdir -p logs && sbatch run_streaks.slurm
+# when every task has finished:
+python run_streaks.py --merge-only $SCRATCH/virus_streaks_out
+```
+
+Each shot writes `<datevobs>_streaks.fits` (written even when nothing is
+found, so finished shots are skipped on a rerun; use `--redo` to force) and,
+with `--plots`, one PNG per streak. A failure writes `<datevobs>_ERROR.txt`
+and the run continues. `--merge-only` collects all INFO tables into
+`streaks_catalog.fits`.
+
+From Python or a notebook:
+
+```python
+import sys; sys.path.insert(0, ".../streak_detector")
+from virus_streaks.pipeline import Config, run_shot, to_hdulist
+rows, spectra, sd = run_shot("20240304v020.h5", Config())
+to_hdulist(rows, spectra).writeto("20240304v020_streaks.fits")
+```
+
+Timing on a laptop: about 20 s per exposure, almost all of it in the line
+search (two passes × four widths). Reading a shot takes 2–6 s.
+
+## Output (`INFO` table, one row per streak)
+
+| column | meaning |
+|---|---|
+| shotid, datevobs, field, n_exp, expnum, streak_in_exp | identity |
+| mode | `difference` (≥2 exposures) or `single` |
+| mjd_exp_start, exptime, timestamp | exposure start (UTC MJD), length (s), Dithall start string |
+| theta, rho (+_err) | line `x cosθ + y sinθ = ρ` in the tangent plane about the shot centre (″, x = East) |
+| pa, pa_err | position angle E of N (0–180°) between the detected ends, spherical |
+| ra/dec_start, ra/dec_end, ra/dec_mid, length_arcsec | detected ends (IFU resolution) |
+| ra/dec_cov_start, ra/dec_cov_end | where the line enters and leaves fibre coverage |
+| full_crossing, n_ifu_cov, n_ifu_det | extent diagnostics |
+| sigma_w, fwhm_w | fitted trail width (″); defocus, seeing and fibre are not separated |
+| hough_sig, snr, snr_formal, noise_scale | search significance; calibrated fit S/N (= formal / noise_scale) |
+| A_line, A_line_err | band-mean line density, 1e-17 erg/s/cm²/Å per arcsec of trail |
+| mag_per_arcsec | AB magnitude of `A_line × 1″` at 4500 Å; object magnitude = this − 2.5 log10(rate[″/s] × exptime[s]) |
+| other_exp_ratio, flag_static | brightness of the same line in other exposures / this one |
+| cls, n_em_lines, n_abs_lines, em_sum, abs_sum, f_emission, spec_snr | classification |
+
+`SPECTRA`/`ERRORS`: the streak spectrum per arcsec of trail on the `WAVE`
+grid (3470–5540 Å, 2 Å).
+
+## Assumptions to confirm
+
+* `calfib` is per 2 Å bin, as in hetdex_api; `FLUX_PER_A = 0.5` in `io.py`.
+  If the new release stores per-Å, set it to 1.
+* `Shot.mjd` is the exposure start; the Dithall timestamp agrees to 0.1 s.
+* Fibre RA/Dec in `Data/FiberIndex` are per exposure (dither offsets
+  included). If a file lacks astrometry, the code falls back to `fpx/fpy`
+  rotated by the PA, and RA/Dec outputs are then approximate.
+* `calfib` (local sky) is the default. `Config(sky="calfib_ffsky")` switches
+  to full-frame sky; this matters only for very wide, bright meteors.
+
+## Validation
+
+Summary (details, figure and caveats in `validation/VALIDATION.md`):
+
+* **False positives:** 0 in the five real, streak-free exposures. Null
+  candidates reach a calibrated S/N of at most 5.3 (threshold 7).
+* **Completeness** (fake streaks injected into those exposures): 50% at a
+  line density A ≈ 0.02 (26.1 AB mag per arcsec) for narrow trails in
+  3-dither shots, and ≈ 0.025 in 1800–2000 s single exposures. Wide (σ = 4″)
+  trails need about 2–4× more.
+* **Astrometry:** median error 0.011° in angle and 0.05″ across the track
+  for narrow trails. Reported errors are honest (pull spread ≈ 0.8).
+* **Classification:** every detected toy satellite and toy meteor was
+  labelled correctly.
+* **Known limits:** streak ends are measured at IFU resolution only; partial
+  streaks lit across ≤2 IFUs are mostly missed; no real streak from the new
+  reduction has been tested yet.
