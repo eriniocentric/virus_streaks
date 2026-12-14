@@ -76,7 +76,7 @@ for the validation scripts). No hetdex_api.
 
 ```bash
 git clone https://github.com/eriniocentric/virus_streaks.git
-cd virus_streaks                             # (or: tar xzf virus_streaks_v0.1.tar.gz; cd streak_detector)
+cd virus_streaks                             # (or: tar xzf virus_streaks_v0.1.tar.gz; cd virus_streaks)
 python -m venv ~/venvs/streaks && source ~/venvs/streaks/bin/activate   # or use a conda env
 pip install -r requirements.txt
 python run_streaks.py --help
@@ -107,7 +107,7 @@ and the run continues. `--merge-only` collects all INFO tables into
 From Python or a notebook:
 
 ```python
-import sys; sys.path.insert(0, ".../streak_detector")
+import sys; sys.path.insert(0, ".../virus_streaks")
 from virus_streaks.pipeline import Config, run_shot, to_hdulist
 rows, spectra, sd = run_shot("20240304v020.h5", Config())
 to_hdulist(rows, spectra).writeto("20240304v020_streaks.fits")

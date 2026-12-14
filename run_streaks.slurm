@@ -16,7 +16,7 @@
 ##SBATCH -A your_allocation
 
 set -euo pipefail
-CODE=$HOME/streak_detector          # where you unpacked the code
+CODE=$HOME/virus_streaks            # where you cloned or unpacked the code
 OUTDIR=$SCRATCH/virus_streaks_out   # results (per-shot FITS, plots, catalog)
 LIST=$CODE/shots.txt                # one .h5 path per line
 
