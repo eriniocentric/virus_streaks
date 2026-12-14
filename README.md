@@ -166,3 +166,7 @@ Summary (details, figure and caveats in `validation/VALIDATION.md`):
 * **Known limits:** streak ends are measured at IFU resolution only; partial
   streaks lit across ≤2 IFUs are mostly missed; no real streak from the new
   reduction has been tested yet.
+
+## License
+
+MIT; see `LICENSE`.
