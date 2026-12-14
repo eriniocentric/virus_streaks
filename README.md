@@ -71,7 +71,7 @@ IFU, so an interpolated image is mostly invented).
 
 ## Install and run on a remote machine (e.g. TACC)
 
-Needs Python ≥ 3.9 with numpy, scipy, h5py, astropy and matplotlib (pandas only
+Needs Python ≥ 3.9 with numpy, scipy, PyTables (`tables`), astropy and matplotlib (pandas only
 for the validation scripts). No hetdex_api.
 
 ```bash

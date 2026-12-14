@@ -1,6 +1,6 @@
 numpy>=1.22
 scipy>=1.8
-h5py>=3.6
+tables>=3.6
 astropy>=5.0
 matplotlib>=3.5
 pandas>=1.4        # validation scripts only

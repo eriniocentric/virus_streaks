@@ -24,7 +24,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
-import h5py
+import tables
 import numpy as np
 
 WAVE = 3470.0 + 2.0 * np.arange(1036)        # rectified calfib grid (A)
@@ -106,7 +106,7 @@ def _dec(a):
     return np.char.decode(a.astype("S"), "ascii") if a.dtype.kind == "S" else a
 
 
-def read_shot(path, bands=None, sky="calfib", chunk=4000, inject=None):
+def read_shot(path, bands=None, sky="calfib", chunk=1000, inject=None):
     """Read one shot H5 into a ShotData.
 
     bands  : dict name -> (wmin, wmax) in Angstrom; each fiber's calibrated
@@ -116,8 +116,8 @@ def read_shot(path, bands=None, sky="calfib", chunk=4000, inject=None):
              flux to ADD to the spectra before band averaging (validation only).
     """
     bands = bands or DEFAULT_BANDS
-    with h5py.File(path, "r") as f:
-        shot = f["Shot"][0]
+    with tables.open_file(path, "r") as f:
+        shot = f.root.Shot.read(0, 1)[0]
         nexp_slots = np.atleast_1d(shot["expnum"])
         exps = []
         for k, en in enumerate(nexp_slots):
@@ -125,14 +125,14 @@ def read_shot(path, bands=None, sky="calfib", chunk=4000, inject=None):
                 continue
             rel = float(np.atleast_1d(shot["relflux_virus"])[k])
             ts = ""
-            dname = f"Astrometry/Dithall/exp{int(en):02d}"
+            dname = f"/Astrometry/Dithall/exp{int(en):02d}"
             if dname in f:
-                t = f[dname].fields(["timestamp"])[0:1]["timestamp"]
+                t = f.get_node(dname).read(0, 1, field="timestamp")
                 ts = t[0].decode() if len(t) else ""
             exps.append(Exposure(int(en), float(np.atleast_1d(shot["mjd"])[k]),
                                  float(np.atleast_1d(shot["exptime"])[k]),
                                  rel if rel > 0 else 1.0, ts))
-        fi = f["Data/FiberIndex"].fields(["ra", "dec", "fpx", "fpy", "expnum", "multiframe", "fibnum"])[:]
+        fi = f.root.Data.FiberIndex.read()
         n = len(fi)
         wmask = {b: (WAVE >= lo) & (WAVE <= hi) for b, (lo, hi) in bands.items()}
         flux = {b: np.zeros(n, np.float32) for b in bands}
@@ -142,10 +142,10 @@ def read_shot(path, bands=None, sky="calfib", chunk=4000, inject=None):
         x_all = y_all = None
         if inject is not None:
             x_all, y_all = tangent_plane(fi["ra"], fi["dec"], shot["ra"], shot["dec"])
-        fib = f["Data/Fibers"]
+        fib = f.root.Data.Fibers
         for a in range(0, n, chunk):
             b = min(n, a + chunk)
-            r = fib.fields([sky, "calfibe"])[a:b]
+            r = fib.read(a, b)   # whole rows (~58 kB each); keep chunk modest
             spec = r[sky].astype(np.float32)
             e = r["calfibe"].astype(np.float32)
             good = e > 0
@@ -188,9 +188,8 @@ def read_spectra(path, rows, sky="calfib", inject=None, expnum=None, x=None, y=N
     rows = np.asarray(rows)
     order = np.argsort(rows)
     srt = rows[order]
-    with h5py.File(path, "r") as f:
-        fib = f["Data/Fibers"]
-        out = fib.fields([sky, "calfibe"])[srt]   # h5py needs increasing indices
+    with tables.open_file(path, "r") as f:
+        out = f.root.Data.Fibers.read_coordinates(srt)   # sorted reads are faster
     spec = out[sky].astype(np.float32)
     e = out["calfibe"].astype(np.float32)
     if inject is not None:
