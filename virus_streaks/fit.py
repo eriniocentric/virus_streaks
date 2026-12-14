@@ -185,6 +185,7 @@ def fit_streak(x, y, r, s, ifu, theta0, rho0, sigma0=1.5, halfwidth=None,
         tt = along[m]
         seg.append(dict(ifu=u, A=float(A[k]), eA=float(eA[k]) if v[k] else np.inf,
                         n_on=int(mo.sum()) if v[k] else 0,
+                        n_side=int(min((mo & (d < 0)).sum(), (mo & (d > 0)).sum())) if v[k] else 0,
                         t_min=float(tt.min()), t_max=float(tt.max()),
                         t_mid=float(np.median(along[mo])) if mo.any() else float(np.median(tt))))
     seg.sort(key=lambda q: q["t_mid"])
@@ -195,18 +196,22 @@ def fit_streak(x, y, r, s, ifu, theta0, rho0, sigma0=1.5, halfwidth=None,
                 n_ifu_valid=int(v.sum()), segments=seg, converged=bool(res.success))
 
 
-def extent(fit, snr_seg=2.5, min_on=3, scale=1.0, min_on_det=3):
+def extent(fit, snr_seg=2.5, min_on=3, scale=1.0, min_on_det=3, min_side_det=0):
     """Along-track extent of the detected streak, at IFU resolution.
 
     covered  : IFUs crossed with >= min_on fibres on the track
     detected : covered IFUs with A / (eA * scale) >= snr_seg and at least
                min_on_det fibres on the track (an IFU the line only grazes
-               at a corner cannot count as a detection on a few fibres)
+               at a corner cannot count as a detection on a few fibres), and
+               at least min_side_det of them on each side of the centre line
+               (the line must pass through the IFU, not run along its edge
+               with only the wing of a wide profile touching the outer fibres)
     """
     seg = [q for q in fit["segments"] if q["n_on"] >= min_on and np.isfinite(q["eA"])]
     if not seg:
         return None
-    det = [q["A"] / (q["eA"] * scale) >= snr_seg and q["n_on"] >= min_on_det for q in seg]
+    det = [q["A"] / (q["eA"] * scale) >= snr_seg and q["n_on"] >= min_on_det
+           and q.get("n_side", min_side_det) >= min_side_det for q in seg]
     if not any(det):
         return dict(n_cov=len(seg), n_det=0)
     i0 = det.index(True)

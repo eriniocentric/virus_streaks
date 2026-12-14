@@ -39,6 +39,8 @@ class Config:
     search_modes: tuple = ("clip", "drop") # bright-fibre handling; significance = max over modes
     search_min_ifu: int = 4          # IFUs a line must cross to be scored (short chords at the field edge)
     min_fib_ifu: int = 8             # on-track fibres an IFU needs to count as detected (stops corner-grazing lines)
+    min_side_fib: int = 3            # on-track fibres needed on EACH side of the centre line in a detected IFU
+    sigma_bounds: tuple = (0.5, 10.2)    # allowed trail sigma (arcsec): FWHM 1.2-24" (seeing to defocused LEO / meteors)
     min_drop_ratio: float = 0.0      # cut on drop_ratio (off: costs completeness, recorded in the catalog instead)
     spectra: bool = True
 
@@ -92,13 +94,14 @@ def detect_exposure(sd, expnum, cfg, use_difference=None, flux_override=None):
         accepted = None
         for p in peaks:
             tried.append((p["theta"], p["rho"]))
-            ft = fit_streak(x, y, r, s, ifu, p["theta"], p["rho"], sigma0=max(0.8, p["sigma"]))
+            ft = fit_streak(x, y, r, s, ifu, p["theta"], p["rho"],
+                            sigma0=min(max(0.8, p["sigma"]), cfg.sigma_bounds[1]), sigma_bounds=cfg.sigma_bounds)
             if not (ft["A_line"] > 0 and ft["snr"] >= cfg.snr_min):
                 continue   # cannot pass once the empirical scale (>= 1) is applied
             scale, n_null = null_scale(x, y, r, s, ifu, ft["theta"], ft["sigma"], ft["rho"])
             ft["noise_scale"], ft["n_null_lines"] = scale, n_null
             ft["snr_emp"] = ft["snr"] / scale
-            ex = extent(ft, scale=scale, min_on_det=cfg.min_fib_ifu)
+            ex = extent(ft, scale=scale, min_on_det=cfg.min_fib_ifu, min_side_det=cfg.min_side_fib)
             ok = (ex is not None and ex.get("n_det", 0) >= cfg.min_ifu_det
                   and ft["snr_emp"] >= cfg.snr_min
                   and ex.get("frac_det_within", 0) >= cfg.min_frac_det)

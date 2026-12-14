@@ -50,6 +50,7 @@ def trial(sd, e, A, sig, th, rh, cfg, trange=(-np.inf, np.inf)):
         rec["drop_ratio"] = ft.get("drop_ratio", np.nan)
         rec["seg_snr"] = ";".join(f"{q['A'] / (q['eA'] * sc):.2f}" for q in segs)
         rec["seg_non"] = ";".join(str(q["n_on"]) for q in segs)
+        rec["seg_side"] = ";".join(str(q.get("n_side", -1)) for q in segs)
         rec.update(dtheta=dth, drho=drh, A_out=ft["A_line"], sigma_out=ft["sigma"], snr=ft["snr_emp"],
                    scale=ft["noise_scale"], theta_err=ft["theta_err"] * ft["noise_scale"],
                    rho_err=ft["rho_err"] * ft["noise_scale"], n_ifu_det=ex["n_det"], n_ifu_cov=ex["n_cov"],

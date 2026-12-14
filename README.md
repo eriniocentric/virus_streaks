@@ -50,10 +50,12 @@ IFU, so an interpolated image is mostly invented).
    rest of the exposure, and the S/N and errors are scaled by their spread
    (median 1.6, range 1–4.5 on the sample shots).
 5. **Accept** if calibrated S/N ≥ 7, ≥ 3 IFUs along the track detected at
-   ≥ 2.5σ with ≥ 8 fibres on the track each, and ≥ 50% of IFUs within the
-   detected extent detected. The fibre count stops lines that only graze the
-   same corner of a row of IFUs, where a few unrelated bright fibres can add
-   up to a "streak". Accepted
+   ≥ 2.5σ with ≥ 8 fibres on the track each, at least 3 of them on each side
+   of the centre line, and ≥ 50% of IFUs within the detected extent
+   detected. The fitted trail FWHM is limited to 1.2–24″. These stop lines
+   that only graze the same corner of a row of IFUs or run along the outer
+   edge of a column of IFUs, where a few bright edge fibres or unrelated
+   sources can add up to a "streak". Accepted
    streaks are masked, and the search repeats (up to 6 per exposure).
 6. **Extent**: first and last detected IFU along the track. `full_crossing`
    means the streak spans the whole covered chord. A streak that ends inside
@@ -167,9 +169,13 @@ Summary (details, figure and caveats in `validation/VALIDATION.md`):
   for narrow trails. Reported errors are honest (pull spread ≈ 0.8).
 * **Classification:** every detected toy satellite and toy meteor was
   labelled correctly.
-* **Fibre-count cut** (added 2026-12-14 after a false positive in
-  20240304v017): costs 1 of 119 recovered injections; v017 is rejected and
-  the two v022 satellites are kept.
+* **False-positive cuts** (added 2026-12-14 after inspecting the first
+  full-sample run): the fibre count, the both-sides rule and the width
+  limits together cost 4 of 119 recovered injections (mostly bright, wide
+  σ = 4″ trails in one 3-dither exposure). On 11 real shots they remove the
+  six false positives that were inspected (20240304v017, 20240302v017 ×2,
+  20240302v019, 20240301v011, 20240302v013) and keep the three satellites
+  (20240302v022 ×2, 20240301v022).
 * **Known limits:** streak ends are measured at IFU resolution only; partial
   streaks lit across ≤2 IFUs are mostly missed; no real streak from the new
   reduction has been tested yet.
