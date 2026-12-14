@@ -75,8 +75,8 @@ Needs Python ≥ 3.9 with numpy, scipy, h5py, astropy and matplotlib (pandas onl
 for the validation scripts). No hetdex_api.
 
 ```bash
-tar xzf virus_streaks_v0.1.tar.gz            # creates streak_detector/
-cd streak_detector
+git clone https://github.com/eriniocentric/virus_streaks.git
+cd virus_streaks                             # (or: tar xzf virus_streaks_v0.1.tar.gz; cd streak_detector)
 python -m venv ~/venvs/streaks && source ~/venvs/streaks/bin/activate   # or use a conda env
 pip install -r requirements.txt
 python run_streaks.py --help
