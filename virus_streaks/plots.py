@@ -1,12 +1,16 @@
 """Diagnostic figure for one detected streak.
 
-Layout (7.2 x 5.6 in, one page width):
+Layout (7.2 in wide, one page width):
   header : shot, exposure, start time and the key fitted numbers
   (a)    : residual S/N map of the exposure, fibres binned in 6" sky pixels,
-           with the fitted track (solid: detected extent; dotted: where the
-           line runs through fibre coverage) and its two ends marked
+           with the fitted track drawn as an outline +/- 18" either side
+           (solid: detected extent; dotted: where the line runs through fibre
+           coverage) and its two ends marked
   (b)    : fitted brightness per IFU along the track, with the combined value
-  (c)    : streak spectrum with its smooth continuum; the lines the
+  (c)    : one stamp per IFU the track crosses: each fibre's spectrally
+           collapsed flux in this exposure (no residual processing), with the
+           fitted centre line (dashed) and an outline +/- 6" from it (solid)
+  (d)    : streak spectrum with its smooth continuum; the lines the
            classifier tests are marked (meteor emission / solar absorption)
 """
 from __future__ import annotations
@@ -16,6 +20,8 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+from matplotlib.patches import Circle
+from matplotlib.collections import PatchCollection
 
 from .io import WAVE
 from .classify import METEOR_LINES, SOLAR_LINES, continuum
@@ -23,6 +29,7 @@ from .classify import METEOR_LINES, SOLAR_LINES, continuum
 TRACK = "#1f9bd1"
 METEOR_C = "#d95f02"
 SOLAR_C = "#5b4fb0"
+OUTLINE_A = 18.0     # arcsec, half-gap of the track outline in panel (a)
 STYLE = {"font.size": 8, "axes.labelsize": 8, "axes.titlesize": 8, "xtick.labelsize": 7,
          "ytick.labelsize": 7, "legend.fontsize": 7, "axes.spines.top": False,
          "axes.spines.right": False, "xtick.direction": "out", "ytick.direction": "out",
@@ -49,18 +56,86 @@ def _point(ft, t):
     return ft["rho"] * np.cos(th) - t * np.sin(th), ft["rho"] * np.sin(th) + t * np.cos(th)
 
 
-def streak_figure(sd, rm, row, spec=None, path=None):
+def _stamps(fig, top, bottom, sd, rm, ft, band, half=6.0, box=30.0, nmax=12, ncol=6):
+    """(c) per-IFU stamps of the spectrally collapsed fibre flux with the track."""
+    idx = rm["idx"]
+    x, y, ifu = sd.x[idx], sd.y[idx], sd.ifu[idx]
+    f = sd.flux[band][idx]
+    seg = [q for q in ft["segments"] if q["n_on"] >= 3][:nmax]
+    if not seg:
+        return None
+    use = np.isin(ifu, [q["ifu"] for q in seg]) & np.isfinite(f)
+    # colour scale set by the fitted streak: its expected peak flux in a 1.5" fibre
+    # sits near the top, so the trail stands out and brighter sources saturate
+    base = np.nanmedian(f[use])
+    mad = 1.4826 * np.nanmedian(np.abs(f[use] - base))
+    peak = ft["A_line"] * np.pi * 0.75 ** 2 / (np.sqrt(2 * np.pi) * max(ft["sigma"], 0.75))
+    norm = plt.Normalize(base - 3 * mad, base + max(1.25 * peak, 5 * mad))
+    nrow = int(np.ceil(len(seg) / ncol))
+    inner = fig.add_gridspec(nrow, ncol, left=0.09, right=0.90, top=top, bottom=bottom, wspace=0.12, hspace=0.45)
+    first_row = []
+    th = np.deg2rad(ft["theta"])
+    nx, ny = np.cos(th), np.sin(th)            # unit normal to the track
+    pc = None
+    for k, q in enumerate(seg):
+        ax = fig.add_subplot(inner[k // ncol, k % ncol])
+        if k < ncol:
+            first_row.append(ax)
+        m = ifu == q["ifu"]
+        cx, cy = np.median(x[m]), np.median(y[m])
+        pc = PatchCollection([Circle((a, b), 0.75) for a, b in zip(x[m], y[m])], cmap="viridis", norm=norm,
+                             linewidths=0)
+        pc.set_array(f[m])
+        ax.add_collection(pc)
+        tc = -cx * np.sin(th) + cy * np.cos(th)   # along-track coordinate of the stamp centre
+        tt = np.array([tc - 3 * box, tc + 3 * box])
+        for off, ls, lw in [(0.0, "--", 0.6), (-half, "-", 0.9), (half, "-", 0.9)]:
+            px, py = _point(ft, tt)
+            ax.plot(px + off * nx, py + off * ny, ls, color="#ff3b30", lw=lw)
+        ax.set_xlim(cx + box, cx - box)
+        ax.set_ylim(cy - box, cy + box)
+        ax.set_aspect("equal")
+        ax.set_xticks([])
+        ax.set_yticks([])
+        for sp in ax.spines.values():
+            sp.set_visible(True)
+            sp.set_linewidth(0.5)
+        snr = q["A"] / q["eA"] if np.isfinite(q["eA"]) and q["eA"] > 0 else np.nan
+        ax.set_title(f"IFU {q['ifu']}\nA {q['A']:.2g}, S/N {snr:.0f}", fontsize=5.5, pad=2, linespacing=1.35)
+    cax = first_row[-1].inset_axes([1.08, 0.0, 0.07, 1.0])
+    cb = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap="viridis"), cax=cax)
+    cb.ax.tick_params(labelsize=6)
+    cb.set_label("fibre flux (10$^{-17}$ cgs Å$^{-1}$)", fontsize=6)
+    return nrow
+
+
+def streak_figure(sd, rm, row, spec=None, path=None, band=None):
     ft, et = row["_fit"], row["_ext"]
     with plt.rc_context(STYLE):
-        fig = plt.figure(figsize=(7.2, 6.4))
-        gs = fig.add_gridspec(2, 2, width_ratios=[1.0, 1.15], height_ratios=[1.15, 1.0],
-                              left=0.09, right=0.97, top=0.86, bottom=0.075, wspace=0.55, hspace=0.72)
+        band = band or next(iter(sd.flux))
+        nseg = len([q for q in ft["segments"] if q["n_on"] >= 3][:12])
+        nrow = max(1, int(np.ceil(nseg / 6)))
+        # vertical layout in inches, top to bottom
+        h_head, h_ab, h_ab_lab, h_c_title, h_stamp, h_stamp_gap, h_d_gap, h_d, h_d_lab = \
+            0.95, 2.55, 0.80, 0.36, 1.05, 0.40, 0.70, 2.1, 0.55
+        h_c = nrow * h_stamp + (nrow - 1) * h_stamp_gap
+        H = h_head + h_ab + h_ab_lab + h_c_title + h_c + h_d_gap + h_d + h_d_lab
+        fig = plt.figure(figsize=(7.2, H))
+        y = h_head
+        gs = fig.add_gridspec(1, 2, width_ratios=[1.0, 1.15], left=0.09, right=0.97,
+                              top=1 - y / H, bottom=1 - (y + h_ab) / H, wspace=0.55)
+        y += h_ab + h_ab_lab
+        y_c_title = y
+        y += h_c_title
+        c_top, c_bot = 1 - y / H, 1 - (y + h_c) / H
+        y += h_c + h_d_gap
+        gs_d = fig.add_gridspec(1, 1, left=0.09, right=0.97, top=1 - y / H, bottom=h_d_lab / H)
 
         # header
         cls = row.get("cls", "")
-        fig.text(0.08, 0.975, f"{row['datevobs']}  exposure {row['expnum']}  ({row['mode']}, {row['exptime']:.0f} s,"
+        fig.text(0.08, 1 - 0.13 / H, f"{row['datevobs']}  exposure {row['expnum']}  ({row['mode']}, {row['exptime']:.0f} s,"
                  f" start {row.get('timestamp', '')} UT)", fontsize=9, weight="bold", va="top")
-        fig.text(0.08, 0.945,
+        fig.text(0.08, 1 - 0.33 / H,
                  f"S/N {row['snr']:.0f}   PA {row['pa']:.2f}° ± {row['pa_err']:.2f}°   FWHM {row['fwhm_w']:.1f}″   "
                  f"length {row['length_arcsec']:.0f}″   {row['mag_per_arcsec']:.2f} AB mag/″   "
                  f"IFUs {row['n_ifu_det']}/{row['n_ifu_cov']}{'  full crossing' if row['full_crossing'] else '  ends in field'}\n"
@@ -74,9 +149,11 @@ def streak_figure(sd, rm, row, spec=None, path=None):
         ext = float(np.ceil(np.nanmax(np.abs(np.r_[x, y])) / 50.0) * 50.0 + 20)
         im = ax0.imshow(_binned(x, y, rm["z"], ext=ext), origin="lower", extent=[-ext, ext, -ext, ext],
                         cmap="magma", vmin=-3, vmax=6, interpolation="nearest")
-        for t0, t1, ls, lw in [(et["t_cov_start"], et["t_cov_end"], ":", 1.0), (et["t_start"], et["t_end"], "-", 1.4)]:
+        th = np.deg2rad(ft["theta"])
+        for t0, t1, ls, lw in [(et["t_cov_start"], et["t_cov_end"], ":", 0.8), (et["t_start"], et["t_end"], "-", 0.9)]:
             px, py = _point(ft, np.array([t0, t1]))
-            ax0.plot(px, py, ls, color=TRACK, lw=lw)
+            for off in (-OUTLINE_A, OUTLINE_A):   # outline beside the trail, so the trail itself stays visible
+                ax0.plot(px + off * np.cos(th), py + off * np.sin(th), ls, color=TRACK, lw=lw)
         sx, sy = _point(ft, et["t_start"])
         ex_, ey = _point(ft, et["t_end"])
         ax0.plot(sx, sy, "o", ms=5, mfc="white", mec=TRACK, mew=1.2)
@@ -89,7 +166,7 @@ def streak_figure(sd, rm, row, spec=None, path=None):
         cb = fig.colorbar(im, ax=ax0, fraction=0.046, pad=0.03)
         cb.set_label("binned fibre S/N")
         cb.ax.tick_params(labelsize=7)
-        ax0.text(0.0, -0.24, "track: solid = detected, dotted = fibre coverage; ○ start, □ end",
+        ax0.text(0.0, -0.24, "track outline ±18″: solid = detected, dotted = fibre coverage; ○ start, □ end",
                  transform=ax0.transAxes, fontsize=6.5, va="top", color="0.25")
 
         # (b) brightness along the track
@@ -111,9 +188,14 @@ def streak_figure(sd, rm, row, spec=None, path=None):
         ax1.legend(loc="upper center", bbox_to_anchor=(0.45, -0.22), ncol=3, frameon=False, fontsize=6.5,
                    columnspacing=0.8, handlelength=1.3)
 
-        # (c) spectrum
-        ax2 = fig.add_subplot(gs[1, :])
-        ax2.set_title("(c) streak spectrum", loc="left", pad=6)
+        # (c) per-IFU stamps
+        fig.text(0.09, 1 - y_c_title / H, "(c) collapsed fibre flux in each IFU on the track (raw, this exposure); "
+                 "dashed = fitted centre, solid = ±6″", fontsize=8, va="top")
+        _stamps(fig, c_top, c_bot, sd, rm, ft, band)
+
+        # (d) spectrum
+        ax2 = fig.add_subplot(gs_d[0, 0])
+        ax2.set_title("(d) streak spectrum", loc="left", pad=6)
         if spec is not None and np.isfinite(spec[0]).any():
             Asp, eAsp = spec
             band = (WAVE > 3550) & (WAVE < 5450)
@@ -141,7 +223,7 @@ def streak_figure(sd, rm, row, spec=None, path=None):
         ax2.set_xlim(3500, 5500)
         ax2.set_xlabel("wavelength (Å)")
         ax2.set_ylabel("line density A(λ)")
-        fig.text(0.09, 0.008, "line density A: 10$^{-17}$ erg s$^{-1}$ cm$^{-2}$ Å$^{-1}$ per arcsec of trail",
+        fig.text(0.09, 0.05 / H, "line density A: 10$^{-17}$ erg s$^{-1}$ cm$^{-2}$ Å$^{-1}$ per arcsec of trail",
                  fontsize=6.5, color="0.25")
         if path:
             fig.savefig(path, dpi=200)

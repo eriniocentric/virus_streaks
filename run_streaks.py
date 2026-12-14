@@ -41,7 +41,7 @@ def _one(args):
                 try:
                     rm = residual_map(sd, r["expnum"], cfg.band)
                     streak_figure(sd, rm, r, sp, os.path.join(
-                        outdir, f"{name}_exp{r['expnum']}_s{r['streak_in_exp']}.png"))
+                        outdir, f"{name}_exp{r['expnum']}_s{r['streak_in_exp']}.png"), band=cfg.band)
                 except Exception:
                     with open(os.path.join(outdir, f"{name}_PLOT_ERROR.txt"), "a") as fh:
                         fh.write(traceback.format_exc())
