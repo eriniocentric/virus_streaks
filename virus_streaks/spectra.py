@@ -15,6 +15,8 @@ or 2", inside the detected extent). B_i is the background at that fibre:
 """
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 from scipy.spatial import cKDTree
 
@@ -73,7 +75,9 @@ def extract_spectrum(sd, rm, fit, ext, sky="calfib", inject=None, off=(8.0, 30.0
             om = [pos[r] for r in offm if sd.ifu[r] == u]
             if len(om) < 5:
                 om = [pos[r] for r in offm]
-            med = np.nanmedian(spec[om], 0)
+            with warnings.catch_warnings():   # wavelengths with no valid pixel give NaN,
+                warnings.simplefilter("ignore", RuntimeWarning)   # which get zero weight below
+                med = np.nanmedian(spec[om], 0)
             B[sd.ifu[on] == u] = med
     R = S - B
     w = np.where(np.isfinite(R) & np.isfinite(E) & (E > 0), 1.0 / E ** 2, 0.0)
