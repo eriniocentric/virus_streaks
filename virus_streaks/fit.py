@@ -195,16 +195,18 @@ def fit_streak(x, y, r, s, ifu, theta0, rho0, sigma0=1.5, halfwidth=None,
                 n_ifu_valid=int(v.sum()), segments=seg, converged=bool(res.success))
 
 
-def extent(fit, snr_seg=2.5, min_on=3, scale=1.0):
+def extent(fit, snr_seg=2.5, min_on=3, scale=1.0, min_on_det=3):
     """Along-track extent of the detected streak, at IFU resolution.
 
     covered  : IFUs crossed with >= min_on fibres on the track
-    detected : covered IFUs with A / (eA * scale) >= snr_seg
+    detected : covered IFUs with A / (eA * scale) >= snr_seg and at least
+               min_on_det fibres on the track (an IFU the line only grazes
+               at a corner cannot count as a detection on a few fibres)
     """
     seg = [q for q in fit["segments"] if q["n_on"] >= min_on and np.isfinite(q["eA"])]
     if not seg:
         return None
-    det = [q["A"] / (q["eA"] * scale) >= snr_seg for q in seg]
+    det = [q["A"] / (q["eA"] * scale) >= snr_seg and q["n_on"] >= min_on_det for q in seg]
     if not any(det):
         return dict(n_cov=len(seg), n_det=0)
     i0 = det.index(True)
@@ -237,3 +239,23 @@ def null_scale(x, y, r, s, ifu, theta, sigma, rho_det, exclude=40.0, step=15.0):
         return 1.0, len(vals)
     med = np.median(vals)
     return float(max(1.0, 1.4826 * np.median(np.abs(vals - med)))), len(vals)
+
+
+def drop_brightest_ratio(x, y, r, s, ifu, fit):
+    """Robustness of a detection to its brightest fibres: the line amplitude
+    (same Huber estimator as the fit, fixed geometry) after removing, in each
+    IFU, the on-track fibre with the highest S/N, divided by the amplitude with
+    all fibres. A trail spread over many fibres gives ~0.9-1; a line drawn
+    through a few unrelated bright fibres drops well below that."""
+    th, rh, sg = fit["theta"], fit["rho"], fit["sigma"]
+    d, _ = _geometry(x, y, th, rh)
+    on = np.abs(d) < max(1.5, 2.0 * sg)
+    keep = np.ones(len(r), bool)
+    for u in np.unique(ifu[on]):
+        m = np.where(on & (ifu == u))[0]
+        keep[m[np.argmax(r[m] / s[m])]] = False
+    a0, _, _ = robust_line_amplitude(x, y, r, s, ifu, th, rh, sg)
+    a1, _, _ = robust_line_amplitude(x[keep], y[keep], r[keep], s[keep], ifu[keep], th, rh, sg)
+    if not (np.isfinite(a0) and a0 > 0 and np.isfinite(a1)):
+        return np.nan
+    return float(a1 / a0)

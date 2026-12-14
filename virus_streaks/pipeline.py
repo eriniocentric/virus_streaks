@@ -15,7 +15,7 @@ from . import __version__
 from .io import read_shot, inverse_tangent_plane, WAVE
 from .prep import residual_map
 from .search import line_search, find_peaks
-from .fit import fit_streak, extent, robust_line_amplitude, null_scale, _geometry
+from .fit import fit_streak, extent, robust_line_amplitude, null_scale, _geometry, drop_brightest_ratio
 from .spectra import extract_spectrum
 from .classify import classify
 
@@ -38,6 +38,8 @@ class Config:
     sigmas: tuple = (1.0, 2.0, 4.0, 8.0)   # trail widths searched (Gaussian sigma, arcsec)
     search_modes: tuple = ("clip", "drop") # bright-fibre handling; significance = max over modes
     search_min_ifu: int = 4          # IFUs a line must cross to be scored (short chords at the field edge)
+    min_fib_ifu: int = 8             # on-track fibres an IFU needs to count as detected (stops corner-grazing lines)
+    min_drop_ratio: float = 0.0      # cut on drop_ratio (off: costs completeness, recorded in the catalog instead)
     spectra: bool = True
 
 
@@ -96,10 +98,14 @@ def detect_exposure(sd, expnum, cfg, use_difference=None, flux_override=None):
             scale, n_null = null_scale(x, y, r, s, ifu, ft["theta"], ft["sigma"], ft["rho"])
             ft["noise_scale"], ft["n_null_lines"] = scale, n_null
             ft["snr_emp"] = ft["snr"] / scale
-            ex = extent(ft, scale=scale)
+            ex = extent(ft, scale=scale, min_on_det=cfg.min_fib_ifu)
             ok = (ex is not None and ex.get("n_det", 0) >= cfg.min_ifu_det
                   and ft["snr_emp"] >= cfg.snr_min
                   and ex.get("frac_det_within", 0) >= cfg.min_frac_det)
+            ft["drop_ratio"] = np.nan
+            if ok:
+                ft["drop_ratio"] = drop_brightest_ratio(x, y, r, s, ifu, ft)
+                ok = not (ft["drop_ratio"] < cfg.min_drop_ratio)
             if ok:
                 accepted = (p, ft, ex)
                 break
@@ -151,7 +157,7 @@ def run_shot(path, cfg=None, inject=None, verbose=True):
                 hough_sig=p["sig"], snr=ft["snr_emp"], snr_formal=ft["snr"], noise_scale=ft["noise_scale"],
                 A_line=ft["A_line"], A_line_err=ft["A_line_err"] * ft["noise_scale"],
                 mag_per_arcsec=float(ab_mag_per_arcsec(ft["A_line"])),
-                chi2_dof=ft["chi2"] / ft["dof"], n_fib_fit=ft["n_fib"], has_astrometry=sd.has_astrometry,
+                chi2_dof=ft["chi2"] / ft["dof"], n_fib_fit=ft["n_fib"], drop_ratio=ft.get("drop_ratio", np.nan), has_astrometry=sd.has_astrometry,
             )
             # present in other exposures? (a real satellite or meteor is in one only)
             ratio = np.nan

@@ -50,7 +50,10 @@ IFU, so an interpolated image is mostly invented).
    rest of the exposure, and the S/N and errors are scaled by their spread
    (median 1.6, range 1–4.5 on the sample shots).
 5. **Accept** if calibrated S/N ≥ 7, ≥ 3 IFUs along the track detected at
-   ≥ 2.5σ, and ≥ 50% of IFUs within the detected extent detected. Accepted
+   ≥ 2.5σ with ≥ 8 fibres on the track each, and ≥ 50% of IFUs within the
+   detected extent detected. The fibre count stops lines that only graze the
+   same corner of a row of IFUs, where a few unrelated bright fibres can add
+   up to a "streak". Accepted
    streaks are masked, and the search repeats (up to 6 per exposure).
 6. **Extent**: first and last detected IFU along the track. `full_crossing`
    means the streak spans the whole covered chord. A streak that ends inside
@@ -130,6 +133,7 @@ search (two passes × four widths). Reading a shot takes 2–6 s.
 | full_crossing, n_ifu_cov, n_ifu_det | extent diagnostics |
 | sigma_w, fwhm_w | fitted trail width (″); defocus, seeing and fibre are not separated |
 | hough_sig, snr, snr_formal, noise_scale | search significance; calibrated fit S/N (= formal / noise_scale) |
+| drop_ratio | amplitude kept after removing the brightest on-track fibre in each IFU (real trails ≳ 0.9; not used as a cut) |
 | A_line, A_line_err | band-mean line density, 1e-17 erg/s/cm²/Å per arcsec of trail |
 | mag_per_arcsec | AB magnitude of `A_line × 1″` at 4500 Å; object magnitude = this − 2.5 log10(rate[″/s] × exptime[s]) |
 | other_exp_ratio, flag_static | brightness of the same line in other exposures / this one |
@@ -163,6 +167,9 @@ Summary (details, figure and caveats in `validation/VALIDATION.md`):
   for narrow trails. Reported errors are honest (pull spread ≈ 0.8).
 * **Classification:** every detected toy satellite and toy meteor was
   labelled correctly.
+* **Fibre-count cut** (added 2026-12-14 after a false positive in
+  20240304v017): costs 1 of 119 recovered injections; v017 is rejected and
+  the two v022 satellites are kept.
 * **Known limits:** streak ends are measured at IFU resolution only; partial
   streaks lit across ≤2 IFUs are mostly missed; no real streak from the new
   reduction has been tested yet.
