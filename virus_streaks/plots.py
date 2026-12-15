@@ -34,7 +34,8 @@ from .classify import METEOR_LINES, SOLAR_LINES, continuum
 TRACK = "#1f9bd1"
 METEOR_C = "#d95f02"
 SOLAR_C = "#5b4fb0"
-STAMP_BG = (*plt.cm.viridis(0.0)[:3], 0.97)  # darkest viridis colour at 97% opacity, behind the fibres
+STAMP_CMAP = "gray"
+STAMP_BG = (*plt.get_cmap(STAMP_CMAP)(0.0)[:3], 0.97)  # darkest colour of the stamp map at 97% opacity, behind the fibres
 OUTLINE_A = 18.0     # arcsec, half-gap of the track outline in panel (a)
 STYLE = {"font.size": 8, "axes.labelsize": 8, "axes.titlesize": 8, "xtick.labelsize": 7,
          "ytick.labelsize": 7, "legend.fontsize": 7, "axes.spines.top": False,
@@ -131,7 +132,7 @@ def _stamps(fig, top, bottom, sd, rm, ft, band, half=6.0, box=30.0, nmax=12, nco
             first_row.append(ax)
         m = ifu == q["ifu"]
         cx, cy = np.median(x[m]), np.median(y[m])
-        pc = PatchCollection([Circle((a, b), 0.75) for a, b in zip(x[m], y[m])], cmap="viridis", norm=norm,
+        pc = PatchCollection([Circle((a, b), 0.75) for a, b in zip(x[m], y[m])], cmap=STAMP_CMAP, norm=norm,
                              linewidths=0)
         pc.set_array(f[m])
         ax.add_collection(pc)
@@ -152,7 +153,7 @@ def _stamps(fig, top, bottom, sd, rm, ft, band, half=6.0, box=30.0, nmax=12, nco
         snr = q["A"] / q["eA"] if np.isfinite(q["eA"]) and q["eA"] > 0 else np.nan
         ax.set_title(f"IFU {q['ifu']}\nA {q['A']:.2g}, S/N {snr:.0f}", fontsize=5.5, pad=2, linespacing=1.35)
     cax = first_row[-1].inset_axes([1.08, 0.0, 0.07, 1.0])
-    cb = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap="viridis"), cax=cax)
+    cb = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=STAMP_CMAP), cax=cax)
     cb.ax.tick_params(labelsize=6)
     cb.set_label("fibre flux (10$^{-17}$ cgs Å$^{-1}$)", fontsize=6)
     return nrow
