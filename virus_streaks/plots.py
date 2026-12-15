@@ -30,6 +30,7 @@ from .classify import METEOR_LINES, SOLAR_LINES, continuum
 TRACK = "#1f9bd1"
 METEOR_C = "#d95f02"
 SOLAR_C = "#5b4fb0"
+STAMP_BG = (*plt.cm.viridis(0.0)[:3], 0.85)  # darkest viridis colour at 85% opacity, behind the fibres
 OUTLINE_A = 18.0     # arcsec, half-gap of the track outline in panel (a)
 STYLE = {"font.size": 8, "axes.labelsize": 8, "axes.titlesize": 8, "xtick.labelsize": 7,
          "ytick.labelsize": 7, "legend.fontsize": 7, "axes.spines.top": False,
@@ -104,6 +105,7 @@ def _stamps(fig, top, bottom, sd, rm, ft, band, half=6.0, box=30.0, nmax=12, nco
                              linewidths=0)
         pc.set_array(f[m])
         ax.add_collection(pc)
+        ax.set_facecolor(STAMP_BG)
         tc = -cx * np.sin(th) + cy * np.cos(th)   # along-track coordinate of the stamp centre
         tt = np.array([tc - 3 * box, tc + 3 * box])
         for off, ls, lw in [(-half, "-", 0.9), (half, "-", 0.9)]:   # outline only, so the trail itself stays visible
@@ -206,8 +208,8 @@ def streak_figure(sd, rm, row, spec=None, path=None, band=None):
                    columnspacing=0.8, handlelength=1.3)
 
         # (c) per-IFU stamps
-        fig.text(0.09, 1 - y_c_title / H, "(c) collapsed fibre flux in each IFU on the track (this exposure, smoothed 4″ along the "
-                 "track); lines = ±6″ from the track", fontsize=8, va="top")
+        fig.text(0.09, 1 - y_c_title / H, "(c) collapsed fibre flux in each IFU on the track (smoothed 4″ along it); "
+                 "lines = ±6″ from the track", fontsize=8, va="top")
         _stamps(fig, c_top, c_bot, sd, rm, ft, band)
 
         # (d) spectrum
