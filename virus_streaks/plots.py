@@ -9,9 +9,10 @@ Layout (7.2 in wide, one page width):
            coverage) and its two ends marked
   (b)    : fitted brightness per IFU along the track, with the combined value
   (c)    : one stamp per IFU the track crosses: each fibre's spectrally
-           collapsed flux in this exposure (no residual processing; averaged
-           with its neighbours over 4" along the track direction), with the
-           fitted track drawn as an outline +/- 6" either side of it
+           residual the detector searched (dither difference for shots with
+           >= 2 exposures, flux minus the amp median for single exposures;
+           averaged over 4" along the track), with the track outlined at
+           +/- max(6", FWHM)
   (d)    : streak spectrum with its smooth continuum; the lines the
            classifier tests are marked (meteor emission / solar absorption)
 """
@@ -84,11 +85,13 @@ def _point(ft, t):
     return ft["rho"] * np.cos(th) - t * np.sin(th), ft["rho"] * np.sin(th) + t * np.cos(th)
 
 
-def _stamps(fig, top, bottom, sd, rm, ft, band, half=6.0, box=30.0, nmax=12, ncol=6, smooth_along=4.0):
+def _stamps(fig, top, bottom, sd, rm, ft, band, half=None, box=30.0, nmax=12, ncol=6, smooth_along=4.0):
+    if half is None:
+        half = max(6.0, 2.3548 * ft["sigma"])   # outline at +/- max(6", FWHM)
     """(c) per-IFU stamps of the spectrally collapsed fibre flux with the track."""
     idx = rm["idx"]
     x, y, ifu = sd.x[idx], sd.y[idx], sd.ifu[idx]
-    f = sd.flux[band][idx]
+    f = np.asarray(rm["r"], float)   # the residual the detector searched (dither difference, or flux minus amp median)
     if smooth_along:
         # average each fibre with its neighbours along the track direction
         # (Gaussian, sigma smooth_along" along, 0.75" across): the trail adds up,
@@ -157,7 +160,7 @@ def _stamps(fig, top, bottom, sd, rm, ft, band, half=6.0, box=30.0, nmax=12, nco
     cax = first_row[-1].inset_axes([1.08, 0.0, 0.07, 1.0])
     cb = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=STAMP_CMAP), cax=cax)
     cb.ax.tick_params(labelsize=6)
-    cb.set_label("fibre flux (10$^{-17}$ cgs Å$^{-1}$)", fontsize=6)
+    cb.set_label("residual flux (10$^{-17}$ cgs Å$^{-1}$)", fontsize=6)
     return nrow
 
 
@@ -241,8 +244,10 @@ def streak_figure(sd, rm, row, spec=None, path=None, band=None):
                    columnspacing=0.8, handlelength=1.3)
 
         # (c) per-IFU stamps
-        fig.text(0.09, 1 - y_c_title / H, "(c) collapsed fibre flux in each IFU on the track (smoothed 4″ along it); "
-                 "lines = ±6″ from the track", fontsize=8, va="top")
+        what = ("dither difference" if rm["mode"] == "difference" else "flux − amp median")
+        half = max(6.0, 2.3548 * ft["sigma"])
+        fig.text(0.09, 1 - y_c_title / H, f"(c) {what} in each IFU on the track, smoothed 4″ along it; "
+                 f"lines = ±{half:.0f}″ from the track", fontsize=8, va="top")
         _stamps(fig, c_top, c_bot, sd, rm, ft, band)
 
         # (d) spectrum
