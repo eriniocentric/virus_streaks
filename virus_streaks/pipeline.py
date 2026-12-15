@@ -26,7 +26,9 @@ LAMBDA_EFF = 4500.0   # A, for the band-mean AB magnitude
 class Config:
     band: str = "broad"
     band_range: tuple = (3550.0, 5450.0)
-    sky: str = "calfib_ffsky"        # full-frame sky subtraction ('calfib' = local)
+    sky: str = "calfib"              # spectra used to DETECT: local sky subtraction (lower line noise)
+    measure_sky: str = "calfib_ffsky"    # spectra used to MEASURE brightness and the spectrum: full-frame
+                                         # sky (local sky subtraction removes part of faint/wide trails)
     dq_mask: int = 0xFFFF & ~0x100   # CalfibDQ bits that mark a pixel bad: all but bit 8, which is set on
                                      # every pixel of whole shots (e.g. 20240302v019) -- meaning still to confirm
     amp_flag: bool = True            # drop amplifiers flagged bad (flag == 0) in /AmpStats
@@ -136,7 +138,9 @@ def run_shot(path, cfg=None, inject=None, verbose=True):
     cfg = cfg or Config()
     t0 = time.time()
     sd = read_shot(path, bands={cfg.band: cfg.band_range}, sky=cfg.sky, inject=inject,
-                   dq_mask=cfg.dq_mask, amp_flag=cfg.amp_flag)
+                   dq_mask=cfg.dq_mask, amp_flag=cfg.amp_flag, extra_skies=(cfg.measure_sky,))
+    mband = cfg.band if cfg.measure_sky == cfg.sky else f"{cfg.band}@{cfg.measure_sky}"
+    mmaps = {}
     t_read = time.time() - t0
     rows, spectra = [], []
     singles = {}
@@ -165,10 +169,23 @@ def run_shot(path, cfg=None, inject=None, verbose=True):
                 ra_cov_start=ra_cs, dec_cov_start=de_cs, ra_cov_end=ra_ce, dec_cov_end=de_ce,
                 full_crossing=et["full_crossing"], n_ifu_cov=et["n_cov"], n_ifu_det=et["n_det"],
                 hough_sig=p["sig"], snr=ft["snr_emp"], snr_formal=ft["snr"], noise_scale=ft["noise_scale"],
-                A_line=ft["A_line"], A_line_err=ft["A_line_err"] * ft["noise_scale"],
-                mag_per_arcsec=float(ab_mag_per_arcsec(ft["A_line"])),
+                A_line_detect=ft["A_line"],
                 chi2_dof=ft["chi2"] / ft["dof"], n_fib_fit=ft["n_fib"], drop_ratio=ft.get("drop_ratio", np.nan), has_astrometry=sd.has_astrometry,
             )
+            # brightness measured on the measurement spectra (full-frame sky), same line and width
+            if mband == cfg.band:
+                Am, eAm = ft["A_line"], ft["A_line_err"]
+            else:
+                key = (ex.expnum, rm["mode"])
+                if key not in mmaps:
+                    mmaps[key] = residual_map(sd, ex.expnum, mband, use_difference=(rm["mode"] == "difference"))
+                mm = mmaps[key]
+                im = mm["idx"]
+                Am, eAm, _ = robust_line_amplitude(sd.x[im], sd.y[im], mm["r"], mm["s"], sd.ifu[im], th, rh, ft["sigma"])
+                if not np.isfinite(Am):
+                    Am, eAm = ft["A_line"], ft["A_line_err"]
+            row.update(A_line=Am, A_line_err=eAm * ft["noise_scale"], mag_per_arcsec=float(ab_mag_per_arcsec(Am)),
+                       measure_sky=cfg.measure_sky)
             # present in other exposures? (a real satellite or meteor is in one only)
             ratio = np.nan
             if sd.n_exp > 1:
@@ -189,7 +206,7 @@ def run_shot(path, cfg=None, inject=None, verbose=True):
             # spectrum + class
             spec = None
             if cfg.spectra:
-                spec = extract_spectrum(sd, rm, ft, et, sky=cfg.sky, inject=inject)
+                spec = extract_spectrum(sd, rm, ft, et, sky=cfg.measure_sky, inject=inject)
             if spec is not None:
                 cl = classify(spec["wave"], spec["A"], spec["eA"])
                 row.update(cls=cl["label"], n_em_lines=cl.get("n_emission", -1),

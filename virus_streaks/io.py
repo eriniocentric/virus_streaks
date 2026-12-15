@@ -108,13 +108,16 @@ def _dec(a):
     return np.char.decode(a.astype("S"), "ascii") if a.dtype.kind == "S" else a
 
 
-def read_shot(path, bands=None, sky="calfib_ffsky", chunk=1000, inject=None, dq_mask=0xFFFF & ~0x100, amp_flag=True):
+def read_shot(path, bands=None, sky="calfib", chunk=1000, inject=None, dq_mask=0xFFFF & ~0x100, amp_flag=True,
+              extra_skies=()):
     """Read one shot H5 into a ShotData.
 
     bands  : dict name -> (wmin, wmax) in Angstrom; each fiber's calibrated
              spectrum is averaged over the band using pixels with calfibe > 0.
-    sky    : 'calfib_ffsky' (full-frame sky subtraction, default) or 'calfib'
-             (local sky subtraction).
+    sky    : 'calfib' (local sky subtraction, default; used for detection) or
+             'calfib_ffsky' (full-frame sky subtraction).
+    extra_skies: other sky versions to average as well, stored under
+             flux['<band>@<sky>'] (used to measure brightness on calfib_ffsky).
     dq_mask: bits of /CalfibDQ that mark a pixel bad (default: all but bit 8,
              which flags whole shots). Pixels
              with calfibe <= 0 are always bad.
@@ -143,8 +146,9 @@ def read_shot(path, bands=None, sky="calfib_ffsky", chunk=1000, inject=None, dq_
         fi = f.root.Data.FiberIndex.read()
         n = len(fi)
         wmask = {b: (WAVE >= lo) & (WAVE <= hi) for b, (lo, hi) in bands.items()}
-        flux = {b: np.zeros(n, np.float32) for b in bands}
-        err = {b: np.zeros(n, np.float32) for b in bands}
+        keys = [(b, sky) for b in bands] + [(f"{b}@{sx}", sx) for b in bands for sx in extra_skies if sx != sky]
+        flux = {k: np.zeros(n, np.float32) for k, _ in keys}
+        err = {k: np.zeros(n, np.float32) for k, _ in keys}
         ngood = np.zeros(n, np.int16)
         first = list(bands)[0]
         x_all = y_all = None
@@ -155,7 +159,7 @@ def read_shot(path, bands=None, sky="calfib_ffsky", chunk=1000, inject=None, dq_
         for a in range(0, n, chunk):
             b = min(n, a + chunk)
             r = fib.read(a, b)   # whole rows (~58 kB each); keep chunk modest
-            spec = r[sky].astype(np.float32)
+            specs = {sx: r[sx].astype(np.float32) for sx in {k[1] for k in keys}}
             e = r["calfibe"].astype(np.float32)
             good = e > 0
             if dqt is not None:
@@ -163,14 +167,16 @@ def read_shot(path, bands=None, sky="calfib_ffsky", chunk=1000, inject=None, dq_
                 good &= (dq & dq_mask) == 0
             if inject is not None:
                 rows = np.arange(a, b)
-                spec = spec + inject(rows, fi["expnum"][a:b], x_all[a:b], y_all[a:b], WAVE)
-            for bn, wm in wmask.items():
+                add = inject(rows, fi["expnum"][a:b], x_all[a:b], y_all[a:b], WAVE)
+                specs = {sx: v + add for sx, v in specs.items()}
+            for key, sx in keys:
+                wm = wmask[key.split("@")[0]]
                 g = good & wm[None, :]
                 ng = g.sum(1)
                 ngs = np.maximum(ng, 1)
-                flux[bn][a:b] = FLUX_PER_A * np.where(g, spec, 0).sum(1) / ngs
-                err[bn][a:b] = FLUX_PER_A * np.sqrt(np.where(g, e * e, 0).sum(1)) / ngs
-                if bn == first:
+                flux[key][a:b] = FLUX_PER_A * np.where(g, specs[sx], 0).sum(1) / ngs
+                err[key][a:b] = FLUX_PER_A * np.sqrt(np.where(g, e * e, 0).sum(1)) / ngs
+                if key == first:
                     ngood[a:b] = ng
         amp_bad = np.zeros(n, bool)
         if amp_flag and "/AmpStats" in f:

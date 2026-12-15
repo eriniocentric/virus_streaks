@@ -12,7 +12,7 @@ Everything happens **per exposure (dither)**, on the **fibres themselves**
 IFU, so an interpolated image is mostly invented).
 
 1. **Read** (`io.py`). Each fibre's calibrated spectrum is averaged over
-   3550–5450 Å of `calfib_ffsky` (full-frame sky subtraction), skipping
+   3550–5450 Å of `calfib` (local sky subtraction) for detection, skipping
    pixels with `calfibe ≤ 0` or any `CalfibDQ` bit set except bit 8, and
    dropping every fibre of an amplifier whose `/AmpStats` flag is 0 in that
    exposure. Positions come from the
@@ -159,9 +159,14 @@ grid (3470–5540 Å, 2 Å).
   bit 8, which is set on every pixel of some whole shots (20240302v019) and
   so looks like a shot-level flag. Change `Config(dq_mask=...)` once the
   definitions are confirmed. `Config(amp_flag=False)` keeps flagged amps.
-* `calfib_ffsky` (full-frame sky) is the default, so wide trails are not
-  partly removed by local sky subtraction. `Config(sky="calfib")` switches to
-  the locally sky-subtracted spectra.
+* Streaks are detected on `calfib` and measured on `calfib_ffsky`
+  (`Config.sky`, `Config.measure_sky`). Detecting on `calfib_ffsky` cost
+  completeness (108 vs 113 of 300 injections; 6 vs 17 in 20240302v021),
+  because full-frame sky leaves large-scale structure that adds noise along
+  lines. Local sky subtraction, however, removes part of a faint or wide
+  trail, so `A_line`, `mag_per_arcsec` and the spectrum come from
+  `calfib_ffsky` with the detected line held fixed; `A_line_detect` is the
+  `calfib` value (e.g. 20240301v022: 0.069 on `calfib`, 0.098 on `calfib_ffsky`).
 
 ## Validation
 
