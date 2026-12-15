@@ -2,7 +2,8 @@
 
 Layout (7.2 in wide, one page width):
   header : shot, exposure, start time and the key fitted numbers
-  (a)    : residual S/N map of the exposure, fibres binned in 6" sky pixels,
+  (a)    : residual S/N map of the exposure at 2" resolution (fibre S/N
+           combined with a 1.2" Gaussian kernel, blank away from fibres),
            with the fitted track drawn as an outline +/- 18" either side
            (solid: detected extent; dotted: where the line runs through fibre
            coverage) and its two ends marked
@@ -23,6 +24,9 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import Circle
 from matplotlib.collections import PatchCollection
+from matplotlib.colors import FuncNorm
+from scipy.spatial import cKDTree
+from scipy import sparse
 
 from .io import WAVE
 from .classify import METEOR_LINES, SOLAR_LINES, continuum
@@ -30,7 +34,7 @@ from .classify import METEOR_LINES, SOLAR_LINES, continuum
 TRACK = "#1f9bd1"
 METEOR_C = "#d95f02"
 SOLAR_C = "#5b4fb0"
-STAMP_BG = (*plt.cm.viridis(0.0)[:3], 0.85)  # darkest viridis colour at 85% opacity, behind the fibres
+STAMP_BG = (*plt.cm.viridis(0.0)[:3], 0.97)  # darkest viridis colour at 97% opacity, behind the fibres
 OUTLINE_A = 18.0     # arcsec, half-gap of the track outline in panel (a)
 STYLE = {"font.size": 8, "axes.labelsize": 8, "axes.titlesize": 8, "xtick.labelsize": 7,
          "ytick.labelsize": 7, "legend.fontsize": 7, "axes.spines.top": False,
@@ -51,6 +55,27 @@ def _binned(x, y, z, pix=6.0, ext=640):
     N = np.bincount(iy[ok] * nb + ix[ok], minlength=nb * nb).reshape(nb, nb)
     with np.errstate(invalid="ignore", divide="ignore"):
         return np.where(N > 0, S / np.sqrt(N), np.nan)
+
+
+def _smooth_map(x, y, z, ext, pix=2.0, sig=1.2, rmax=2.6):
+    """Focal-plane S/N map at `pix`" resolution: each pixel is the Gaussian-
+    weighted (sigma `sig`") combination of fibre S/N within `rmax`", scaled
+    to stay an S/N (sum w z / sqrt(sum w^2)); pixels with no fibre nearby are
+    left blank, so each IFU keeps its own outline."""
+    ok = np.isfinite(z)
+    x, y, z = x[ok], y[ok], np.clip(z[ok], -5, 8)
+    nb = int(np.ceil(2 * ext / pix))
+    c = -ext + pix * (np.arange(nb) + 0.5)
+    gx, gy = np.meshgrid(c, c)
+    near = cKDTree(np.c_[x, y]).query(np.c_[gx.ravel(), gy.ravel()], distance_upper_bound=rmax)[0] < rmax
+    pts = np.c_[gx.ravel()[near], gy.ravel()[near]]
+    D = cKDTree(pts).sparse_distance_matrix(cKDTree(np.c_[x, y]), rmax, output_type="coo_matrix")
+    w = np.exp(-0.5 * (D.data / sig) ** 2)
+    W = sparse.coo_matrix((w, (D.row, D.col)), shape=D.shape).tocsr()
+    W2 = sparse.coo_matrix((w * w, (D.row, D.col)), shape=D.shape).tocsr()
+    img = np.full(nb * nb, np.nan)
+    img[near] = (W @ z) / np.sqrt(np.maximum(W2 @ np.ones(len(z)), 1e-12))
+    return img.reshape(nb, nb)
 
 
 def _point(ft, t):
@@ -88,7 +113,12 @@ def _stamps(fig, top, bottom, sd, rm, ft, band, half=6.0, box=30.0, nmax=12, nco
     base = np.nanmedian(f[use])
     mad = 1.4826 * np.nanmedian(np.abs(f[use] - base))
     peak = ft["A_line"] * np.pi * 0.75 ** 2 / (np.sqrt(2 * np.pi) * max(ft["sigma"], 0.75))
-    norm = plt.Normalize(base - 1.0 * mad, base + max(0.8 * peak, 2.5 * mad))
+    # asinh stretch: linear within ~1 noise sigma of the sky, compressed above,
+    # so the faint trail lifts out of the noise while bright sources do not dominate
+    soft = max(mad, 1e-6)
+    fwd = lambda v: np.arcsinh((np.asarray(v, float) - base) / soft)
+    inv = lambda u: base + soft * np.sinh(u)
+    norm = FuncNorm((fwd, inv), vmin=base - 1.0 * mad, vmax=base + max(1.0 * peak, 3.0 * mad))
     nrow = int(np.ceil(len(seg) / ncol))
     inner = fig.add_gridspec(nrow, ncol, left=0.09, right=0.90, top=top, bottom=bottom, wspace=0.12, hspace=0.45)
     first_row = []
@@ -166,8 +196,8 @@ def streak_figure(sd, rm, row, spec=None, path=None, band=None):
         idx = rm["idx"]
         x, y = sd.x[idx], sd.y[idx]
         ext = float(np.ceil(np.nanmax(np.abs(np.r_[x, y])) / 50.0) * 50.0 + 20)
-        im = ax0.imshow(_binned(x, y, rm["z"], ext=ext), origin="lower", extent=[-ext, ext, -ext, ext],
-                        cmap="magma", vmin=-3, vmax=6, interpolation="nearest")
+        im = ax0.imshow(_smooth_map(x, y, rm["z"], ext), origin="lower", extent=[-ext, ext, -ext, ext],
+                        cmap="magma", vmin=-3, vmax=6, interpolation="antialiased")
         th = np.deg2rad(ft["theta"])
         for t0, t1, ls, lw in [(et["t_cov_start"], et["t_cov_end"], ":", 0.8), (et["t_start"], et["t_end"], "-", 0.9)]:
             px, py = _point(ft, np.array([t0, t1]))
@@ -183,7 +213,7 @@ def streak_figure(sd, rm, row, spec=None, path=None, band=None):
         ax0.set_ylabel("ΔDec (″)")
         ax0.set_title("(a) fibre S/N in this exposure", loc="left")
         cb = fig.colorbar(im, ax=ax0, fraction=0.046, pad=0.03)
-        cb.set_label("binned fibre S/N")
+        cb.set_label("smoothed fibre S/N")
         cb.ax.tick_params(labelsize=7)
         ax0.text(0.0, -0.24, "track outline ±18″: solid = detected, dotted = fibre coverage; ○ start, □ end",
                  transform=ax0.transAxes, fontsize=6.5, va="top", color="0.25")
