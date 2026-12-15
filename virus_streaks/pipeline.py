@@ -26,7 +26,10 @@ LAMBDA_EFF = 4500.0   # A, for the band-mean AB magnitude
 class Config:
     band: str = "broad"
     band_range: tuple = (3550.0, 5450.0)
-    sky: str = "calfib"
+    sky: str = "calfib_ffsky"        # full-frame sky subtraction ('calfib' = local)
+    dq_mask: int = 0xFFFF & ~0x100   # CalfibDQ bits that mark a pixel bad: all but bit 8, which is set on
+                                     # every pixel of whole shots (e.g. 20240302v019) -- meaning still to confirm
+    amp_flag: bool = True            # drop amplifiers flagged bad (flag == 0) in /AmpStats
     hough_threshold: float = 4.0     # candidate significance (per-angle null)
     snr_min: float = 7.0             # empirical line S/N (fit S/N / null scale) to accept
     min_ifu_det: int = 3             # IFUs along the track with A/eA >= 2.5
@@ -74,6 +77,9 @@ def detect_exposure(sd, expnum, cfg, use_difference=None, flux_override=None):
         if flux_override is not None:
             sd.flux[cfg.band] = saved
     idx = rm["idx"]
+    if len(idx) < 100:   # nothing usable left in this exposure (masks)
+        print(f"{sd.datevobs} exp{expnum}: only {len(idx)} usable fibres, skipped")
+        return []
     x, y, ifu = sd.x[idx], sd.y[idx], sd.ifu[idx]
     z, r, s = rm["z"].copy(), rm["r"].copy(), rm["s"].copy()
     out = []
@@ -129,7 +135,8 @@ def run_shot(path, cfg=None, inject=None, verbose=True):
     (A, eA) spectra arrays on io.WAVE."""
     cfg = cfg or Config()
     t0 = time.time()
-    sd = read_shot(path, bands={cfg.band: cfg.band_range}, sky=cfg.sky, inject=inject)
+    sd = read_shot(path, bands={cfg.band: cfg.band_range}, sky=cfg.sky, inject=inject,
+                   dq_mask=cfg.dq_mask, amp_flag=cfg.amp_flag)
     t_read = time.time() - t0
     rows, spectra = [], []
     singles = {}

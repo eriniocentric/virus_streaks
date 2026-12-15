@@ -106,6 +106,8 @@ def _stamps(fig, top, bottom, sd, rm, ft, band, half=6.0, box=30.0, nmax=12, nco
             fs[i] = np.sum(w[ok] * f[nb][ok]) / np.sum(w[ok]) if ok.any() else np.nan
         f = fs
     seg = [q for q in ft["segments"] if q["n_on"] >= 3][:nmax]
+    fin = np.isfinite(f)                        # masked fibres (bad amplifier) are left out
+    x, y, ifu, f = x[fin], y[fin], ifu[fin], f[fin]
     if not seg:
         return None
     use = np.isin(ifu, [q["ifu"] for q in seg]) & np.isfinite(f)

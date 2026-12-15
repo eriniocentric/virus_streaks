@@ -50,7 +50,7 @@ def extract_spectrum(sd, rm, fit, ext, sky="calfib", inject=None, off=(8.0, 30.0
         offm = offm[np.isin(sd.ifu[offm], sd.ifu[on])]
         rows = np.unique(np.r_[on, offm])
 
-    spec, err = read_spectra(sd.path, sd.row[rows], sky=sky, inject=inject,
+    spec, err = read_spectra(sd.path, sd.row[rows], sky=sky, inject=inject, dq_mask=sd.dq_mask,
                              expnum=sd.expnum[rows], x=sd.x[rows], y=sd.y[rows])
     pos = {r: k for k, r in enumerate(rows)}
     S = spec[[pos[r] for r in on]]

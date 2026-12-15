@@ -90,6 +90,8 @@ class ShotData:
     flux: dict = field(default_factory=dict)   # band -> mean f_lambda (1e-17 cgs / A)
     err: dict = field(default_factory=dict)    # band -> error of that mean
     has_astrometry: bool = True
+    dq_mask: int = 0xFFFF & ~0x100  # CalfibDQ bits treated as bad pixels
+    amp_masked: np.ndarray = None   # fibres on amps flagged bad in /AmpStats (dropped)
 
     @property
     def n_exp(self):
@@ -106,12 +108,18 @@ def _dec(a):
     return np.char.decode(a.astype("S"), "ascii") if a.dtype.kind == "S" else a
 
 
-def read_shot(path, bands=None, sky="calfib", chunk=1000, inject=None):
+def read_shot(path, bands=None, sky="calfib_ffsky", chunk=1000, inject=None, dq_mask=0xFFFF & ~0x100, amp_flag=True):
     """Read one shot H5 into a ShotData.
 
     bands  : dict name -> (wmin, wmax) in Angstrom; each fiber's calibrated
              spectrum is averaged over the band using pixels with calfibe > 0.
-    sky    : 'calfib' (local sky subtraction) or 'calfib_ffsky' (full frame).
+    sky    : 'calfib_ffsky' (full-frame sky subtraction, default) or 'calfib'
+             (local sky subtraction).
+    dq_mask: bits of /CalfibDQ that mark a pixel bad (default: all but bit 8,
+             which flags whole shots). Pixels
+             with calfibe <= 0 are always bad.
+    amp_flag: drop every fibre of an amplifier whose /AmpStats flag is 0 in
+             that exposure (bad amplifier: interference, high sky residuals...).
     inject : optional callable(rows, expnum, x, y, wave) -> array (n, 1036) of
              flux to ADD to the spectra before band averaging (validation only).
     """
@@ -143,12 +151,16 @@ def read_shot(path, bands=None, sky="calfib", chunk=1000, inject=None):
         if inject is not None:
             x_all, y_all = tangent_plane(fi["ra"], fi["dec"], shot["ra"], shot["dec"])
         fib = f.root.Data.Fibers
+        dqt = f.root.CalfibDQ if (dq_mask and "/CalfibDQ" in f) else None
         for a in range(0, n, chunk):
             b = min(n, a + chunk)
             r = fib.read(a, b)   # whole rows (~58 kB each); keep chunk modest
             spec = r[sky].astype(np.float32)
             e = r["calfibe"].astype(np.float32)
             good = e > 0
+            if dqt is not None:
+                dq = dqt.read(a, b, field="calfib_dq").view(np.uint16)
+                good &= (dq & dq_mask) == 0
             if inject is not None:
                 rows = np.arange(a, b)
                 spec = spec + inject(rows, fi["expnum"][a:b], x_all[a:b], y_all[a:b], WAVE)
@@ -160,6 +172,17 @@ def read_shot(path, bands=None, sky="calfib", chunk=1000, inject=None):
                 err[bn][a:b] = FLUX_PER_A * np.sqrt(np.where(g, e * e, 0).sum(1)) / ngs
                 if bn == first:
                     ngood[a:b] = ng
+        amp_bad = np.zeros(n, bool)
+        if amp_flag and "/AmpStats" in f:
+            st = f.root.AmpStats.read()
+            badset = {(int(en), _dec(np.array([mf]))[0]) for en, mf, fl in zip(st["expnum"], st["multiframe"], st["flag"]) if fl == 0}
+            if badset:
+                mfi = _dec(fi["multiframe"])
+                amp_bad = np.array([(int(en), m) in badset for en, m in zip(fi["expnum"], mfi)])
+    ngood[amp_bad] = 0
+    for bn in flux:
+        flux[bn][amp_bad] = np.nan
+        err[bn][amp_bad] = np.nan
     ra = fi["ra"].astype(float)
     dec = fi["dec"].astype(float)
     has_ast = bool(np.isfinite(ra).mean() > 0.95)
@@ -179,17 +202,19 @@ def read_shot(path, bands=None, sky="calfib", chunk=1000, inject=None):
         fwhm=float(shot["fwhm_virus"]), exposures=exps,
         row=np.arange(n), expnum=fi["expnum"].astype(int), ra=ra, dec=dec, x=x, y=y,
         ifu=ifu, amp=mf, fibnum=fi["fibnum"].astype(int), ngood=ngood,
-        flux=flux, err=err, has_astrometry=has_ast,
+        flux=flux, err=err, has_astrometry=has_ast, dq_mask=dq_mask, amp_masked=amp_bad,
     )
 
 
-def read_spectra(path, rows, sky="calfib", inject=None, expnum=None, x=None, y=None):
+def read_spectra(path, rows, sky="calfib_ffsky", inject=None, expnum=None, x=None, y=None, dq_mask=0xFFFF & ~0x100):
     """Spectra (f_lambda per A, 1e-17 cgs) and errors for the given H5 rows."""
     rows = np.asarray(rows)
     order = np.argsort(rows)
     srt = rows[order]
     with tables.open_file(path, "r") as f:
         out = f.root.Data.Fibers.read_coordinates(srt)   # sorted reads are faster
+        dq = (f.root.CalfibDQ.read_coordinates(srt, field="calfib_dq").view(np.uint16)
+              if (dq_mask and "/CalfibDQ" in f) else None)
     spec = out[sky].astype(np.float32)
     e = out["calfibe"].astype(np.float32)
     if inject is not None:
@@ -197,6 +222,8 @@ def read_spectra(path, rows, sky="calfib", inject=None, expnum=None, x=None, y=N
     inv = np.empty_like(order)
     inv[order] = np.arange(len(order))
     spec, e = spec[inv], e[inv]
+    if dq is not None:
+        e = np.where((dq[inv] & dq_mask) != 0, 0.0, e)
     bad = ~(e > 0)
     spec = np.where(bad, np.nan, FLUX_PER_A * spec)
     e = np.where(bad, np.nan, FLUX_PER_A * e)

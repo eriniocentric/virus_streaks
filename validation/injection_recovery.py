@@ -68,7 +68,8 @@ def run_tasks(tasks, out_csv, seed=0, n_geom=3, partial=False):
     recs = []
     for path, e, sig in tasks:
         if path not in cache:
-            cache[path] = vio.read_shot(path, bands={cfg.band: cfg.band_range})
+            cache[path] = vio.read_shot(path, bands={cfg.band: cfg.band_range}, sky=cfg.sky,
+                                        dq_mask=cfg.dq_mask, amp_flag=cfg.amp_flag)
         sd = cache[path]
         for A in A_GRID[sig]:
             for _ in range(n_geom):

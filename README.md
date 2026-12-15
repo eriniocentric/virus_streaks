@@ -12,7 +12,10 @@ Everything happens **per exposure (dither)**, on the **fibres themselves**
 IFU, so an interpolated image is mostly invented).
 
 1. **Read** (`io.py`). Each fibre's calibrated spectrum is averaged over
-   3550–5450 Å (pixels with `calfibe > 0`). Positions come from the
+   3550–5450 Å of `calfib_ffsky` (full-frame sky subtraction), skipping
+   pixels with `calfibe ≤ 0` or any `CalfibDQ` bit set except bit 8, and
+   dropping every fibre of an amplifier whose `/AmpStats` flag is 0 in that
+   exposure. Positions come from the
    per-exposure RA/Dec in `Data/FiberIndex` and are projected gnomonically
    about the shot centre. A great circle is a straight line in this
    projection, so a straight-line fit across the whole focal plane is exact
@@ -152,7 +155,11 @@ grid (3470–5540 Å, 2 Å).
 * Fibre RA/Dec in `Data/FiberIndex` are per exposure (dither offsets
   included). If a file lacks astrometry, the code falls back to `fpx/fpy`
   rotated by the PA, and RA/Dec outputs are then approximate.
-* `calfib` (local sky) is the default. `Config(sky="calfib_ffsky")` switches
+* `CalfibDQ` bit meanings are not in the files. All bits are masked except
+  bit 8, which is set on every pixel of some whole shots (20240302v019) and
+  so looks like a shot-level flag. Change `Config(dq_mask=...)` once the
+  definitions are confirmed. `Config(amp_flag=False)` keeps flagged amps.
+* `calfib_ffsky` (full-frame sky) is the default. `Config(sky="calfib")` switches
   to full-frame sky; this matters only for very wide, bright meteors.
 
 ## Validation
