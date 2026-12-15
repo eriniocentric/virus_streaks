@@ -34,8 +34,8 @@ from .classify import METEOR_LINES, SOLAR_LINES, continuum
 TRACK = "#1f9bd1"
 METEOR_C = "#d95f02"
 SOLAR_C = "#5b4fb0"
-STAMP_CMAP = "gray"
-STAMP_BG = (*plt.get_cmap(STAMP_CMAP)(0.0)[:3], 0.97)  # darkest colour of the stamp map at 97% opacity, behind the fibres
+STAMP_CMAP = "viridis"
+STAMP_BG = (*plt.get_cmap(STAMP_CMAP)(0.0)[:3], 0.25)  # darkest colour of the stamp map at 25% opacity, behind the fibres
 OUTLINE_A = 18.0     # arcsec, half-gap of the track outline in panel (a)
 STYLE = {"font.size": 8, "axes.labelsize": 8, "axes.titlesize": 8, "xtick.labelsize": 7,
          "ytick.labelsize": 7, "legend.fontsize": 7, "axes.spines.top": False,
