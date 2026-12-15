@@ -8,8 +8,9 @@ Layout (7.2 in wide, one page width):
            coverage) and its two ends marked
   (b)    : fitted brightness per IFU along the track, with the combined value
   (c)    : one stamp per IFU the track crosses: each fibre's spectrally
-           collapsed flux in this exposure (no residual processing), with the
-           fitted centre line (dashed) and an outline +/- 6" from it (solid)
+           collapsed flux in this exposure (no residual processing; averaged
+           with its neighbours over 4" along the track direction), with the
+           fitted track drawn as an outline +/- 6" either side of it
   (d)    : streak spectrum with its smooth continuum; the lines the
            classifier tests are marked (meteor emission / solar absorption)
 """
@@ -56,21 +57,37 @@ def _point(ft, t):
     return ft["rho"] * np.cos(th) - t * np.sin(th), ft["rho"] * np.sin(th) + t * np.cos(th)
 
 
-def _stamps(fig, top, bottom, sd, rm, ft, band, half=6.0, box=30.0, nmax=12, ncol=6):
+def _stamps(fig, top, bottom, sd, rm, ft, band, half=6.0, box=30.0, nmax=12, ncol=6, smooth_along=4.0):
     """(c) per-IFU stamps of the spectrally collapsed fibre flux with the track."""
     idx = rm["idx"]
     x, y, ifu = sd.x[idx], sd.y[idx], sd.ifu[idx]
     f = sd.flux[band][idx]
+    if smooth_along:
+        # average each fibre with its neighbours along the track direction
+        # (Gaussian, sigma smooth_along" along, 0.75" across): the trail adds up,
+        # the noise does not, and the trail's width is preserved
+        th0 = np.deg2rad(ft["theta"])
+        u_al = -x * np.sin(th0) + y * np.cos(th0)
+        u_ac = x * np.cos(th0) + y * np.sin(th0)
+        from scipy.spatial import cKDTree
+        tree = cKDTree(np.c_[u_al / smooth_along, u_ac / 0.75])
+        fs = np.empty_like(f)
+        for i, nb in enumerate(tree.query_ball_point(np.c_[u_al / smooth_along, u_ac / 0.75], 3.0)):
+            nb = np.asarray(nb)
+            w = np.exp(-0.5 * (((u_al[nb] - u_al[i]) / smooth_along) ** 2 + ((u_ac[nb] - u_ac[i]) / 0.75) ** 2))
+            ok = np.isfinite(f[nb])
+            fs[i] = np.sum(w[ok] * f[nb][ok]) / np.sum(w[ok]) if ok.any() else np.nan
+        f = fs
     seg = [q for q in ft["segments"] if q["n_on"] >= 3][:nmax]
     if not seg:
         return None
     use = np.isin(ifu, [q["ifu"] for q in seg]) & np.isfinite(f)
-    # colour scale set by the fitted streak: its expected peak flux in a 1.5" fibre
-    # sits near the top, so the trail stands out and brighter sources saturate
+    # high-contrast colour scale set by the fitted streak: the trail's expected
+    # peak flux in a 1.5" fibre saturates, sky noise sits near the bottom
     base = np.nanmedian(f[use])
     mad = 1.4826 * np.nanmedian(np.abs(f[use] - base))
     peak = ft["A_line"] * np.pi * 0.75 ** 2 / (np.sqrt(2 * np.pi) * max(ft["sigma"], 0.75))
-    norm = plt.Normalize(base - 3 * mad, base + max(1.25 * peak, 5 * mad))
+    norm = plt.Normalize(base - 1.0 * mad, base + max(0.8 * peak, 2.5 * mad))
     nrow = int(np.ceil(len(seg) / ncol))
     inner = fig.add_gridspec(nrow, ncol, left=0.09, right=0.90, top=top, bottom=bottom, wspace=0.12, hspace=0.45)
     first_row = []
@@ -89,7 +106,7 @@ def _stamps(fig, top, bottom, sd, rm, ft, band, half=6.0, box=30.0, nmax=12, nco
         ax.add_collection(pc)
         tc = -cx * np.sin(th) + cy * np.cos(th)   # along-track coordinate of the stamp centre
         tt = np.array([tc - 3 * box, tc + 3 * box])
-        for off, ls, lw in [(0.0, "--", 0.6), (-half, "-", 0.9), (half, "-", 0.9)]:
+        for off, ls, lw in [(-half, "-", 0.9), (half, "-", 0.9)]:   # outline only, so the trail itself stays visible
             px, py = _point(ft, tt)
             ax.plot(px + off * nx, py + off * ny, ls, color="#ff3b30", lw=lw)
         ax.set_xlim(cx + box, cx - box)
@@ -189,8 +206,8 @@ def streak_figure(sd, rm, row, spec=None, path=None, band=None):
                    columnspacing=0.8, handlelength=1.3)
 
         # (c) per-IFU stamps
-        fig.text(0.09, 1 - y_c_title / H, "(c) collapsed fibre flux in each IFU on the track (raw, this exposure); "
-                 "dashed = fitted centre, solid = ±6″", fontsize=8, va="top")
+        fig.text(0.09, 1 - y_c_title / H, "(c) collapsed fibre flux in each IFU on the track (this exposure, smoothed 4″ along the "
+                 "track); lines = ±6″ from the track", fontsize=8, va="top")
         _stamps(fig, c_top, c_bot, sd, rm, ft, band)
 
         # (d) spectrum
