@@ -116,10 +116,10 @@ def _stamps(fig, top, bottom, sd, rm, ft, band, half=6.0, box=30.0, nmax=12, nco
     peak = ft["A_line"] * np.pi * 0.75 ** 2 / (np.sqrt(2 * np.pi) * max(ft["sigma"], 0.75))
     # asinh stretch: linear within ~1 noise sigma of the sky, compressed above,
     # so the faint trail lifts out of the noise while bright sources do not dominate
-    soft = max(mad, 1e-6)
+    soft = max(0.4 * mad, 1e-6)
     fwd = lambda v: np.arcsinh((np.asarray(v, float) - base) / soft)
     inv = lambda u: base + soft * np.sinh(u)
-    norm = FuncNorm((fwd, inv), vmin=base - 1.0 * mad, vmax=base + max(1.0 * peak, 3.0 * mad))
+    norm = FuncNorm((fwd, inv), vmin=base - 0.5 * mad, vmax=base + max(0.6 * peak, 2.0 * mad))
     nrow = int(np.ceil(len(seg) / ncol))
     inner = fig.add_gridspec(nrow, ncol, left=0.09, right=0.90, top=top, bottom=bottom, wspace=0.12, hspace=0.45)
     first_row = []
