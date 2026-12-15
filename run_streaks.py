@@ -39,9 +39,9 @@ def _one(args):
             from virus_streaks.prep import residual_map
             for r, sp in zip(rows, spectra):
                 try:
-                    rm = residual_map(sd, r["expnum"], cfg.band)
+                    rm = residual_map(sd, r["expnum"], r.get("det_band", cfg.band))
                     streak_figure(sd, rm, r, sp, os.path.join(
-                        outdir, f"{name}_exp{r['expnum']}_s{r['streak_in_exp']}.png"), band=cfg.band)
+                        outdir, f"{name}_exp{r['expnum']}_s{r['streak_in_exp']}.png"), band=r.get("det_band", cfg.band))
                 except Exception:
                     with open(os.path.join(outdir, f"{name}_PLOT_ERROR.txt"), "a") as fh:
                         fh.write(traceback.format_exc())

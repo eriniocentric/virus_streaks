@@ -5,7 +5,7 @@ straight streaks, fit each, extract and classify its spectrum.
 from __future__ import annotations
 
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 import numpy as np
 from astropy.coordinates import SkyCoord
@@ -15,9 +15,10 @@ from . import __version__
 from .io import read_shot, inverse_tangent_plane, WAVE
 from .prep import residual_map
 from .search import line_search, find_peaks
-from .fit import fit_streak, extent, robust_line_amplitude, null_scale, _geometry, drop_brightest_ratio
+from .fit import (fit_streak, extent, robust_line_amplitude, null_scale, _geometry, drop_brightest_ratio,
+                  detected_ifus, edge_fraction, snr_without_best_ifu)
 from .spectra import extract_spectrum
-from .classify import classify
+from .classify import classify, METEOR_LINES
 
 LAMBDA_EFF = 4500.0   # A, for the band-mean AB magnitude
 
@@ -26,6 +27,8 @@ LAMBDA_EFF = 4500.0   # A, for the band-mean AB magnitude
 class Config:
     band: str = "broad"
     band_range: tuple = (3550.0, 5450.0)
+    meteor_search: bool = True       # second search on the meteor emission-line windows only
+                                     # (Fe I, Ca II H&K, Mg b...): S/N 7.9 -> 14.9 on the 20240311v024 meteor
     sky: str = "calfib"              # spectra used to DETECT: local sky subtraction (lower line noise)
     measure_sky: str = "calfib_ffsky"    # spectra used to MEASURE brightness and the spectrum: full-frame
                                          # sky (local sky subtraction removes part of faint/wide trails)
@@ -46,6 +49,9 @@ class Config:
     min_fib_ifu: int = 8             # on-track fibres an IFU needs to count as detected (stops corner-grazing lines)
     min_side_fib: int = 3            # on-track fibres needed on EACH side of the centre line in a detected IFU
     sigma_bounds: tuple = (0.5, 10.2)    # allowed trail sigma (arcsec): FWHM 1.2-24" (seeing to defocused LEO / meteors)
+    max_edge_frac: float = 0.5       # reject if most on-track fibres in the detected IFUs are IFU-edge fibres
+    min_snr_loo: float = 5.0         # calibrated S/N needed with the strongest IFU left out
+    width_limit_cut: bool = True     # reject fits whose width hits sigma_bounds, unless classified meteor
     min_drop_ratio: float = 0.0      # cut on drop_ratio (off: costs completeness, recorded in the catalog instead)
     spectra: bool = True
 
@@ -83,6 +89,7 @@ def detect_exposure(sd, expnum, cfg, use_difference=None, flux_override=None):
         print(f"{sd.datevobs} exp{expnum}: only {len(idx)} usable fibres, skipped")
         return []
     x, y, ifu = sd.x[idx], sd.y[idx], sd.ifu[idx]
+    edge = sd.edge[idx] if sd.edge is not None else None
     z, r, s = rm["z"].copy(), rm["r"].copy(), rm["s"].copy()
     out = []
     tried = []
@@ -113,10 +120,17 @@ def detect_exposure(sd, expnum, cfg, use_difference=None, flux_override=None):
             ok = (ex is not None and ex.get("n_det", 0) >= cfg.min_ifu_det
                   and ft["snr_emp"] >= cfg.snr_min
                   and ex.get("frac_det_within", 0) >= cfg.min_frac_det)
-            ft["drop_ratio"] = np.nan
+            ft["drop_ratio"] = ft["edge_frac"] = ft["snr_loo"] = np.nan
+            lo, hi = cfg.sigma_bounds
+            ft["width_at_limit"] = bool(ft["sigma"] < lo * 1.05 or ft["sigma"] > hi * 0.97)
             if ok:
                 ft["drop_ratio"] = drop_brightest_ratio(x, y, r, s, ifu, ft)
-                ok = not (ft["drop_ratio"] < cfg.min_drop_ratio)
+                dets_ifu = detected_ifus(ft, scale, cfg.min_fib_ifu, cfg.min_side_fib)
+                ft["edge_frac"] = edge_fraction(x, y, ifu, edge, ft, dets_ifu)
+                ft["snr_loo"] = snr_without_best_ifu(ft, scale, ex)
+                ok = (not (ft["drop_ratio"] < cfg.min_drop_ratio)
+                      and not (ft["edge_frac"] > cfg.max_edge_frac)
+                      and not (ft["snr_loo"] < cfg.min_snr_loo))
             if ok:
                 accepted = (p, ft, ex)
                 break
@@ -137,7 +151,10 @@ def run_shot(path, cfg=None, inject=None, verbose=True):
     (A, eA) spectra arrays on io.WAVE."""
     cfg = cfg or Config()
     t0 = time.time()
-    sd = read_shot(path, bands={cfg.band: cfg.band_range}, sky=cfg.sky, inject=inject,
+    bands = {cfg.band: cfg.band_range}
+    if cfg.meteor_search:
+        bands["meteor"] = [(c - h, c + h) for c, h in METEOR_LINES.values()]
+    sd = read_shot(path, bands=bands, sky=cfg.sky, inject=inject,
                    dq_mask=cfg.dq_mask, amp_flag=cfg.amp_flag, extra_skies=(cfg.measure_sky,))
     mband = cfg.band if cfg.measure_sky == cfg.sky else f"{cfg.band}@{cfg.measure_sky}"
     mmaps = {}
@@ -146,6 +163,17 @@ def run_shot(path, cfg=None, inject=None, verbose=True):
     singles = {}
     for ex in sd.exposures:
         dets = detect_exposure(sd, ex.expnum, cfg)
+        for d in dets:
+            d["det_band"] = cfg.band
+        if cfg.meteor_search:
+            for d in detect_exposure(sd, ex.expnum, replace(cfg, band="meteor")):
+                d["det_band"] = "meteor"
+                dup = [q for q in dets if abs(((d["fit"]["theta"] - q["fit"]["theta"]) + 90) % 180 - 90) < 3.0
+                       and abs(d["fit"]["rho"] - q["fit"]["rho"]) < 25]
+                if not dup:
+                    dets.append(d)
+                elif d["fit"]["snr_emp"] > max(q["fit"]["snr_emp"] for q in dup):
+                    dets = [q for q in dets if q not in dup] + [d]   # keep the stronger of the two searches
         for k, det in enumerate(dets):
             ft, et, p, rm = det["fit"], det["ext"], det["peak"], det["rm"]
             th, rh = ft["theta"], ft["rho"]
@@ -158,7 +186,7 @@ def run_shot(path, cfg=None, inject=None, verbose=True):
             length = float(c0.separation(c1).arcsec)
             row = dict(
                 shotid=sd.shotid, datevobs=sd.datevobs, field=sd.field, n_exp=sd.n_exp,
-                expnum=ex.expnum, streak_in_exp=k + 1, mode=rm["mode"],
+                expnum=ex.expnum, streak_in_exp=k + 1, mode=rm["mode"], det_band=det["det_band"],
                 mjd_exp_start=ex.mjd, exptime=ex.exptime, timestamp=ex.timestamp,
                 theta=th, theta_err=ft["theta_err"] * ft["noise_scale"], rho=rh,
                 rho_err=ft["rho_err"] * ft["noise_scale"],
@@ -170,7 +198,9 @@ def run_shot(path, cfg=None, inject=None, verbose=True):
                 full_crossing=et["full_crossing"], n_ifu_cov=et["n_cov"], n_ifu_det=et["n_det"],
                 hough_sig=p["sig"], snr=ft["snr_emp"], snr_formal=ft["snr"], noise_scale=ft["noise_scale"],
                 A_line_detect=ft["A_line"],
-                chi2_dof=ft["chi2"] / ft["dof"], n_fib_fit=ft["n_fib"], drop_ratio=ft.get("drop_ratio", np.nan), has_astrometry=sd.has_astrometry,
+                chi2_dof=ft["chi2"] / ft["dof"], n_fib_fit=ft["n_fib"], drop_ratio=ft.get("drop_ratio", np.nan),
+                edge_frac=ft.get("edge_frac", np.nan), snr_loo=ft.get("snr_loo", np.nan),
+                width_at_limit=ft.get("width_at_limit", False), has_astrometry=sd.has_astrometry,
             )
             # brightness measured on the measurement spectra (full-frame sky), same line and width
             if mband == cfg.band:
@@ -218,6 +248,9 @@ def run_shot(path, cfg=None, inject=None, verbose=True):
                 row.update(cls="no_spectrum", n_em_lines=-1, n_abs_lines=-1, em_sum=np.nan,
                            abs_sum=np.nan, f_emission=np.nan, spec_snr=np.nan, n_fib_spec=0)
                 spectra.append((np.full(len(WAVE), np.nan), np.full(len(WAVE), np.nan)))
+            if cfg.width_limit_cut and row["width_at_limit"] and row.get("cls") != "meteor":
+                spectra.pop()   # width stuck at a fit limit and not a meteor: not a credible trail
+                continue
             row["_fit"] = ft
             row["_ext"] = et
             rows.append(row)

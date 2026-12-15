@@ -92,6 +92,7 @@ class ShotData:
     has_astrometry: bool = True
     dq_mask: int = 0xFFFF & ~0x100  # CalfibDQ bits treated as bad pixels
     amp_masked: np.ndarray = None   # fibres on amps flagged bad in /AmpStats (dropped)
+    edge: np.ndarray = None         # which outer edge of its IFU a fibre is on (0 = interior)
 
     @property
     def n_exp(self):
@@ -112,7 +113,8 @@ def read_shot(path, bands=None, sky="calfib", chunk=1000, inject=None, dq_mask=0
               extra_skies=()):
     """Read one shot H5 into a ShotData.
 
-    bands  : dict name -> (wmin, wmax) in Angstrom; each fiber's calibrated
+    bands  : dict name -> (wmin, wmax) in Angstrom, or a list of such windows;
+             each fiber's calibrated
              spectrum is averaged over the band using pixels with calfibe > 0.
     sky    : 'calfib' (local sky subtraction, default; used for detection) or
              'calfib_ffsky' (full-frame sky subtraction).
@@ -145,7 +147,14 @@ def read_shot(path, bands=None, sky="calfib", chunk=1000, inject=None, dq_mask=0
                                  rel if rel > 0 else 1.0, ts))
         fi = f.root.Data.FiberIndex.read()
         n = len(fi)
-        wmask = {b: (WAVE >= lo) & (WAVE <= hi) for b, (lo, hi) in bands.items()}
+        def _mask(rng):   # (lo, hi) or a list of (lo, hi) windows
+            if np.ndim(rng) == 1:
+                rng = [rng]
+            m = np.zeros(len(WAVE), bool)
+            for lo, hi in rng:
+                m |= (WAVE >= lo) & (WAVE <= hi)
+            return m
+        wmask = {b: _mask(rng) for b, rng in bands.items()}
         keys = [(b, sky) for b in bands] + [(f"{b}@{sx}", sx) for b in bands for sx in extra_skies if sx != sky]
         flux = {k: np.zeros(n, np.float32) for k, _ in keys}
         err = {k: np.zeros(n, np.float32) for k, _ in keys}
@@ -209,7 +218,24 @@ def read_shot(path, bands=None, sky="calfib", chunk=1000, inject=None, dq_mask=0
         row=np.arange(n), expnum=fi["expnum"].astype(int), ra=ra, dec=dec, x=x, y=y,
         ifu=ifu, amp=mf, fibnum=fi["fibnum"].astype(int), ngood=ngood,
         flux=flux, err=err, has_astrometry=has_ast, dq_mask=dq_mask, amp_masked=amp_bad,
+        edge=_edge_fibres(ifu, fi["ifux"].astype(float), fi["ifuy"].astype(float)) if "ifux" in fi.dtype.names else None,
     )
+
+
+def _edge_fibres(ifu, ux, uy, band=3.0):
+    """Which outer edge of its IFU each fibre lies on (IFU-local ifux/ifuy):
+    0 = interior, 1 = low x, 2 = high x, 3 = low y, 4 = high y (outermost row
+    or column of fibres, within `band` arcsec of the edge)."""
+    side = np.zeros(len(ifu), np.int8)
+    _, inv = np.unique(ifu, return_inverse=True)
+    for k in range(inv.max() + 1):
+        m = np.flatnonzero(inv == k)
+        x, y = ux[m], uy[m]
+        sk = np.zeros(len(m), np.int8)
+        for code, sel in ((4, y.max() - y < band), (3, y - y.min() < band), (2, x.max() - x < band), (1, x - x.min() < band)):
+            sk[sel] = code
+        side[m] = sk
+    return side
 
 
 def read_spectra(path, rows, sky="calfib_ffsky", inject=None, expnum=None, x=None, y=None, dq_mask=0xFFFF & ~0x100):

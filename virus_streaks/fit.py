@@ -264,3 +264,45 @@ def drop_brightest_ratio(x, y, r, s, ifu, fit):
     if not (np.isfinite(a0) and a0 > 0 and np.isfinite(a1)):
         return np.nan
     return float(a1 / a0)
+
+
+def detected_ifus(fit, scale, min_on=8, min_side=3, snr_seg=2.5):
+    """IFUs counted as detected by extent() (same rules)."""
+    return [q["ifu"] for q in fit["segments"]
+            if np.isfinite(q["eA"]) and q["A"] / (q["eA"] * scale) >= snr_seg
+            and q["n_on"] >= min_on and q.get("n_side", min_side) >= min_side]
+
+
+def edge_fraction(x, y, ifu, edge, fit, ifus):
+    """Median, over the detected IFUs, of the fraction of on-track fibres that
+    lie along ONE outer edge of the IFU (the edge with most of them). A line
+    running along the edge of a column of IFUs is made mostly of one edge's
+    fibres; a trail crossing an IFU, even near a corner, touches an edge only
+    where it enters and leaves, and through two different edges."""
+    if edge is None or not ifus:
+        return np.nan
+    d, _ = _geometry(x, y, fit["theta"], fit["rho"])
+    on = np.abs(d) < max(1.5, 2.0 * fit["sigma"])
+    fr = []
+    for u in ifus:
+        e = edge[on & (ifu == u)]
+        if len(e):
+            fr.append(max(np.sum(e == c) for c in (1, 2, 3, 4)) / len(e))
+    return float(np.median(fr)) if fr else np.nan
+
+
+def snr_without_best_ifu(fit, scale, ext=None):
+    """Calibrated S/N of the Huber-combined amplitude with the IFU of highest
+    S/N left out: a real trail keeps most of its S/N, a line made by one bright
+    IFU does not. Only IFUs within the detected extent are used, so a streak
+    that ends in the field (a meteor, a satellite entering shadow) is not
+    diluted by the dark IFUs beyond its end."""
+    seg = [q for q in fit["segments"] if np.isfinite(q["eA"]) and q["eA"] > 0]
+    if ext is not None and "t_start" in ext:
+        seg = [q for q in seg if ext["t_start"] <= q["t_mid"] <= ext["t_end"]]
+    if len(seg) < 3:
+        return np.nan
+    A = np.array([q["A"] for q in seg]); eA = np.array([q["eA"] for q in seg])
+    keep = np.ones(len(A), bool); keep[np.argmax(A / eA)] = False
+    mu, err = huber_mean(A[keep], eA[keep])
+    return float(mu / err / scale) if err and err > 0 else np.nan

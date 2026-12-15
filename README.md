@@ -58,7 +58,20 @@ IFU, so an interpolated image is mostly invented).
    detected. The fitted trail FWHM is limited to 1.2–24″. These stop lines
    that only graze the same corner of a row of IFUs or run along the outer
    edge of a column of IFUs, where a few bright edge fibres or unrelated
-   sources can add up to a "streak". Accepted
+   sources can add up to a "streak". Three further cuts (2026-12-15):
+   * `edge_frac` ≤ 0.5: in the detected IFUs, at most half the on-track
+     fibres may lie along one outer edge of the IFU (lines running along IFU
+     columns 413_028…027_098 and 424_039…423_089 kept appearing; real
+     satellites score 0.09–0.31, those lines 0.74);
+   * `snr_loo` ≥ 5: calibrated S/N with the strongest IFU of the detected
+     extent left out (stops lines made by one bright IFU);
+   * a fit whose width ends at a limit is dropped unless its spectrum is
+     classified `meteor` (`width_at_limit`).
+   **Meteor search**: the whole search is repeated on a band made only of
+   the meteor emission-line windows (Fe I, Mg I, Ca II H&K, Mg b; ~140 Å),
+   where a meteor's light is concentrated (20240311v024: S/N 7.9 → 14.9).
+   Duplicates of the same line keep the stronger detection; `det_band` says
+   which search found it. Accepted
    streaks are masked, and the search repeats (up to 6 per exposure).
 6. **Brightness**: `A_line` (and `mag_per_arcsec`) is refitted on
    `calfib_ffsky` with the detected line and width held fixed, because local
@@ -81,8 +94,9 @@ IFU, so an interpolated image is mostly invented).
    `meteor`, `satellite`, `satellite?` (bright continuum, no lines either
    way) and `unclassified`.
 
-**Run time.** Each exposure is searched separately: about 20–30 s per
-exposure, so about 60 s for a 3-dither shot (one core). Most of it is the
+**Run time.** Each exposure is searched separately, twice (broad band and
+meteor lines): about 45–60 s per exposure, so about 2 minutes for a
+3-dither shot (one core). `Config(meteor_search=False)` halves it. Most of it is the
 line search (~720 angles × 4 widths × 2 bright-fibre passes) and the fit and
 S/N calibration of each candidate; reading and spectra take a few seconds.
 
@@ -191,6 +205,10 @@ Summary (details, figure and caveats in `validation/VALIDATION.md`):
   for narrow trails. Reported errors are honest (pull spread ≈ 0.8).
 * **Classification:** every detected toy satellite and toy meteor was
   labelled correctly.
+* **Edge, single-IFU and width cuts** (2026-12-15): no change in
+  completeness for full crossings or partial streaks (300 injections); on 13
+  real shots they keep every satellite and the meteor, and the five
+  streak-free shots stay empty.
 * **False-positive cuts** (added 2026-12-14 after inspecting the first
   full-sample run): the fibre count, the both-sides rule and the width
   limits together cost 4 of 119 recovered injections (mostly bright, wide
