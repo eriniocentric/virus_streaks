@@ -60,22 +60,31 @@ IFU, so an interpolated image is mostly invented).
    edge of a column of IFUs, where a few bright edge fibres or unrelated
    sources can add up to a "streak". Accepted
    streaks are masked, and the search repeats (up to 6 per exposure).
-6. **Extent**: first and last detected IFU along the track. `full_crossing`
+6. **Brightness**: `A_line` (and `mag_per_arcsec`) is refitted on
+   `calfib_ffsky` with the detected line and width held fixed, because local
+   sky subtraction removes part of a faint or wide trail. The `calfib` value
+   is kept as `A_line_detect`.
+7. **Extent**: first and last detected IFU along the track. `full_crossing`
    means the streak spans the whole covered chord. A streak that ends inside
    the field (shadow entry, end of a meteor) is resolved to one IFU (~50″).
-7. **Single-dither check** (≥2 exposures): the same line is measured in the
+8. **Single-dither check** (≥2 exposures): the same line is measured in the
    other exposures; `flag_static` is set if it is there at more than half the
    brightness.
-8. **Spectrum** (`spectra.py`): a profile-weighted sum over on-track fibres,
+9. **Spectrum** (`spectra.py`), from `calfib_ffsky`: a profile-weighted sum over on-track fibres,
    minus the background at each fibre. That background is the other dithers
    at the same position, or (single exposure) the off-track fibres of the
    same IFU.
-9. **Classify** (`classify.py`), with no template: the residual from a smooth
+10. **Classify** (`classify.py`), with no template: the residual from a smooth
    continuum, measured at fixed lines. Ca II H&K, Mg I b, Ca I 4227 and Fe I
    lines are **emission** in meteors and **absorption** in reflected
    sunlight, and the G band, Hγ and Hβ add further absorption checks. Labels:
    `meteor`, `satellite`, `satellite?` (bright continuum, no lines either
    way) and `unclassified`.
+
+**Run time.** Each exposure is searched separately: about 20–30 s per
+exposure, so about 60 s for a 3-dither shot (one core). Most of it is the
+line search (~720 angles × 4 widths × 2 bright-fibre passes) and the fit and
+S/N calibration of each candidate; reading and spectra take a few seconds.
 
 ## Install and run on a remote machine (e.g. TACC)
 
