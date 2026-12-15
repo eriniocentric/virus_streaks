@@ -37,6 +37,7 @@ METEOR_C = "#d95f02"
 SOLAR_C = "#5b4fb0"
 STAMP_CMAP = "viridis"
 STAMP_BG = (*plt.get_cmap(STAMP_CMAP)(0.0)[:3], 0.25)  # darkest colour of the stamp map at 25% opacity, behind the fibres
+STAMP_FIBRE_R = 1.15  # arcsec, drawn fibre radius in the IFU windows (true fibre: 0.75; enlarged for legibility)
 OUTLINE_A = 18.0     # arcsec, half-gap of the track outline in panel (a)
 STYLE = {"font.size": 8, "axes.labelsize": 8, "axes.titlesize": 8, "xtick.labelsize": 7,
          "ytick.labelsize": 7, "legend.fontsize": 7, "axes.spines.top": False,
@@ -137,7 +138,7 @@ def _stamps(fig, top, bottom, sd, rm, ft, band, half=None, box=30.0, nmax=12, nc
             first_row.append(ax)
         m = ifu == q["ifu"]
         cx, cy = np.median(x[m]), np.median(y[m])
-        pc = PatchCollection([Circle((a, b), 0.75) for a, b in zip(x[m], y[m])], cmap=STAMP_CMAP, norm=norm,
+        pc = PatchCollection([Circle((a, b), STAMP_FIBRE_R) for a, b in zip(x[m], y[m])], cmap=STAMP_CMAP, norm=norm,
                              linewidths=0)
         pc.set_array(f[m])
         ax.add_collection(pc)
