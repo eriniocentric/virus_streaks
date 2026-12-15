@@ -32,8 +32,9 @@ class Config:
     sky: str = "calfib"              # spectra used to DETECT: local sky subtraction (lower line noise)
     measure_sky: str = "calfib_ffsky"    # spectra used to MEASURE brightness and the spectrum: full-frame
                                          # sky (local sky subtraction removes part of faint/wide trails)
-    dq_mask: int = 0xFFFF & ~0x100   # CalfibDQ bits that mark a pixel bad: all but bit 8, which is set on
-                                     # every pixel of whole shots (e.g. 20240302v019) -- meaning still to confirm
+    dq_mask: int = 0xFFFF & ~(0x100 | 0x40 | 0x400)   # CalfibDQ (hetdex_api CALFIB_DQ) bits that mark a pixel
+                                     # bad: all but THROUGHPUT (256, a whole-shot flag), METEOR (64) and
+                                     # SATELLITE (1024) -- masking those would hide the streaks themselves
     amp_flag: bool = True            # drop amplifiers flagged bad (flag == 0) in /AmpStats
     hough_threshold: float = 4.0     # candidate significance (per-angle null)
     snr_min: float = 7.0             # empirical line S/N (fit S/N / null scale) to accept

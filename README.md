@@ -178,10 +178,13 @@ grid (3470–5540 Å, 2 Å).
 * Fibre RA/Dec in `Data/FiberIndex` are per exposure (dither offsets
   included). If a file lacks astrometry, the code falls back to `fpx/fpy`
   rotated by the PA, and RA/Dec outputs are then approximate.
-* `CalfibDQ` bit meanings are not in the files. All bits are masked except
-  bit 8, which is set on every pixel of some whole shots (20240302v019) and
-  so looks like a shot-level flag. Change `Config(dq_mask=...)` once the
-  definitions are confirmed. `Config(amp_flag=False)` keeps flagged amps.
+* `CalfibDQ` follows hetdex_api's `CALFIB_DQ` bits (h5tools/create_fiber_mask_hdf5.py):
+  MAIN 1, FTF 2, CHI2FIB 4, BADPIX 8, BADAMP 16, LARGEGAL 32, METEOR 64,
+  BADSHOT 128, THROUGHPUT 256, BADFIB 512, SATELLITE 1024, BADCAL 2048,
+  PIXMASK 4096. All are masked except THROUGHPUT (a whole-shot flag; it
+  covers every pixel of e.g. 20240302v019), METEOR and SATELLITE (masking
+  those would hide the very streaks once they are flagged).
+  `Config(amp_flag=False)` keeps amps flagged in `/AmpStats`.
 * Streaks are detected on `calfib` and measured on `calfib_ffsky`
   (`Config.sky`, `Config.measure_sky`). Detecting on `calfib_ffsky` cost
   completeness (108 vs 113 of 300 injections; 6 vs 17 in 20240302v021),
@@ -190,6 +193,27 @@ grid (3470–5540 Å, 2 Å).
   trail, so `A_line`, `mag_per_arcsec` and the spectrum come from
   `calfib_ffsky` with the detected line held fixed; `A_line_detect` is the
   `calfib` value (e.g. 20240301v022: 0.069 on `calfib`, 0.098 on `calfib_ffsky`).
+
+## Export for hetdex_api masks
+
+`--merge-only` (and a normal run's merge) also writes, next to
+`streaks_catalog.fits`, the two files hetdex_api reads to mask streaks
+(`hetdex_api/mask.py`, `FiberIndex.get_satellite_flag/get_meteor_flag`):
+
+* `satellite_tracks.txt` — no header, `shotid expnum slope intercept`,
+  Dec = intercept + slope × RA in degrees (hetdex_api masks ±6″);
+* `meteor.txt` — header `shotid a b`, Dec = a + b × RA (masked ±12″);
+* `streak_masks.txt` — the same lines with our recommended half-width
+  (max(hetdex default, 1.5 × FWHM)), the `CALFIB_DQ` bit (64 METEOR, 1024
+  SATELLITE), class, S/N, search band, detected end points and
+  `full_crossing`.
+
+Rows with `cls == "meteor"` go to `meteor.txt`, all others to
+`satellite_tracks.txt`. The line passes through the ends of the fitted
+track's fibre coverage and stays within ~1″ of the fitted great circle over
+the field. Every catalog row is exported: remove false positives (e.g. by
+vetting) before merging, or filter `streaks_catalog.fits` and call
+`virus_streaks.export.write_hetdex_masks(cat, outdir)` yourself.
 
 ## Validation
 

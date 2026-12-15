@@ -62,6 +62,8 @@ def merge(outdir):
     if tabs:
         cat = vstack(tabs)
         cat.write(os.path.join(outdir, "streaks_catalog.fits"), overwrite=True)
+        from virus_streaks.export import write_hetdex_masks
+        write_hetdex_masks(cat, outdir)   # satellite_tracks.txt, meteor.txt, streak_masks.txt
         return len(cat)
     return 0
 

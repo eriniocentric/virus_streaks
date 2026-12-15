@@ -90,7 +90,7 @@ class ShotData:
     flux: dict = field(default_factory=dict)   # band -> mean f_lambda (1e-17 cgs / A)
     err: dict = field(default_factory=dict)    # band -> error of that mean
     has_astrometry: bool = True
-    dq_mask: int = 0xFFFF & ~0x100  # CalfibDQ bits treated as bad pixels
+    dq_mask: int = 0xFFFF & ~(0x100 | 0x40 | 0x400)  # CalfibDQ bits treated as bad pixels
     amp_masked: np.ndarray = None   # fibres on amps flagged bad in /AmpStats (dropped)
     edge: np.ndarray = None         # which outer edge of its IFU a fibre is on (0 = interior)
 
@@ -109,7 +109,7 @@ def _dec(a):
     return np.char.decode(a.astype("S"), "ascii") if a.dtype.kind == "S" else a
 
 
-def read_shot(path, bands=None, sky="calfib", chunk=1000, inject=None, dq_mask=0xFFFF & ~0x100, amp_flag=True,
+def read_shot(path, bands=None, sky="calfib", chunk=1000, inject=None, dq_mask=0xFFFF & ~(0x100 | 0x40 | 0x400), amp_flag=True,
               extra_skies=()):
     """Read one shot H5 into a ShotData.
 
@@ -120,8 +120,8 @@ def read_shot(path, bands=None, sky="calfib", chunk=1000, inject=None, dq_mask=0
              'calfib_ffsky' (full-frame sky subtraction).
     extra_skies: other sky versions to average as well, stored under
              flux['<band>@<sky>'] (used to measure brightness on calfib_ffsky).
-    dq_mask: bits of /CalfibDQ that mark a pixel bad (default: all but bit 8,
-             which flags whole shots). Pixels
+    dq_mask: bits of /CalfibDQ that mark a pixel bad (default: all but
+             THROUGHPUT 256, METEOR 64 and SATELLITE 1024). Pixels
              with calfibe <= 0 are always bad.
     amp_flag: drop every fibre of an amplifier whose /AmpStats flag is 0 in
              that exposure (bad amplifier: interference, high sky residuals...).
@@ -238,7 +238,7 @@ def _edge_fibres(ifu, ux, uy, band=3.0):
     return side
 
 
-def read_spectra(path, rows, sky="calfib_ffsky", inject=None, expnum=None, x=None, y=None, dq_mask=0xFFFF & ~0x100):
+def read_spectra(path, rows, sky="calfib_ffsky", inject=None, expnum=None, x=None, y=None, dq_mask=0xFFFF & ~(0x100 | 0x40 | 0x400)):
     """Spectra (f_lambda per A, 1e-17 cgs) and errors for the given H5 rows."""
     rows = np.asarray(rows)
     order = np.argsort(rows)
