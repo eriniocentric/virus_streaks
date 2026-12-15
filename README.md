@@ -159,8 +159,9 @@ grid (3470–5540 Å, 2 Å).
   bit 8, which is set on every pixel of some whole shots (20240302v019) and
   so looks like a shot-level flag. Change `Config(dq_mask=...)` once the
   definitions are confirmed. `Config(amp_flag=False)` keeps flagged amps.
-* `calfib_ffsky` (full-frame sky) is the default. `Config(sky="calfib")` switches
-  to full-frame sky; this matters only for very wide, bright meteors.
+* `calfib_ffsky` (full-frame sky) is the default, so wide trails are not
+  partly removed by local sky subtraction. `Config(sky="calfib")` switches to
+  the locally sky-subtracted spectra.
 
 ## Validation
 
