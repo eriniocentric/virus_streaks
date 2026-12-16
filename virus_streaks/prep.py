@@ -55,6 +55,9 @@ def slot_correct(z, amp, fibnum):
     return out
 
 
+MIN_OTHER_FIBRES = 2000   # usable fibres needed in the other exposures for a dither difference
+
+
 def dither_difference(sd, band, expnum, radius=2.0, sigma=1.0):
     """Band flux of `expnum` minus the flux at the same sky positions in the
     other exposures (Gaussian-weighted over fibres within `radius` arcsec),
@@ -91,6 +94,8 @@ def residual_map(sd, expnum, band="broad", use_difference=None):
     idx (indices into sd arrays), r (flux residual), s (noise), z (S/N)."""
     if use_difference is None:
         use_difference = sd.n_exp > 1
+    if use_difference and np.sum((sd.expnum != expnum) & (sd.ngood >= MIN_GOOD_PIX)) < MIN_OTHER_FIBRES:
+        use_difference = False   # other exposures (almost) entirely masked: treat as a single exposure
     me = np.flatnonzero(sd.expnum == expnum)
     good = sd.ngood[me] >= MIN_GOOD_PIX
     if use_difference:

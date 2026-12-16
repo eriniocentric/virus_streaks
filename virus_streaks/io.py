@@ -208,6 +208,13 @@ def read_shot(path, bands=None, sky="calfib", chunk=1000, inject=None, dq_mask=0
         fx, fy = fi["fpx"].astype(float), fi["fpy"].astype(float)
         x = fx * np.cos(pa) - fy * np.sin(pa)
         y = fx * np.sin(pa) + fy * np.cos(pa)
+    badpos = ~(np.isfinite(x) & np.isfinite(y))   # fibres without a sky position: drop them
+    if badpos.any():
+        x, y = np.where(badpos, 1e6, x), np.where(badpos, 1e6, y)   # far from everything; ngood = 0 below
+        ngood[badpos] = 0
+        for bn in flux:
+            flux[bn][badpos] = np.nan
+            err[bn][badpos] = np.nan
     mf = _dec(fi["multiframe"])
     ifu = np.array([m[6:13] for m in mf])
     return ShotData(
